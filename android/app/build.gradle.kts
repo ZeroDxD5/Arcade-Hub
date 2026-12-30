@@ -19,7 +19,7 @@ val appVersionName = resolveConfig("APP_VERSION_NAME", "1.0.0")
 val appVersionCode = resolveConfig("APP_VERSION_CODE", "1").toIntOrNull() ?: 1
 val appReleaseUrl = resolveConfig(
     "APP_RELEASE_URL",
-    "https://api.github.com/repos/TU_USUARIO/TU_REPO/releases/latest"
+    "https://github.com"
 )
 val appUpdateToken = resolveConfig("APP_UPDATE_TOKEN", "")
 
