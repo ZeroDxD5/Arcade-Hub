@@ -1,0 +1,6 @@
+{
+  "name": "Arcade Hub",
+  "description": "Launcher hub de juegos Android 100% local Offline-First con diseño tipo consola, exportación PDF, envío por WhatsApp Argentina (549) y auto-actualizador GitHub Releases.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

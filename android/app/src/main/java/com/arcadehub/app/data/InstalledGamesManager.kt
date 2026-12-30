@@ -1,0 +1,107 @@
+package com.arcadehub.app.data
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class InstalledGamesManager(private val context: Context) {
+
+    private val pm: PackageManager = context.packageManager
+
+    suspend fun loadInstalledApps(prefs: ArcadePreferences): List<InstalledAppItem> =
+        withContext(Dispatchers.IO) {
+            val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    launcherIntent,
+                    PackageManager.ResolveInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(launcherIntent, 0)
+            }
+
+            val ownPackage = context.packageName
+
+            resolved
+                .mapNotNull { it.activityInfo?.applicationInfo }
+                .distinctBy { it.packageName }
+                .filter { it.packageName != ownPackage }
+                .map { appInfo ->
+                    val packageName = appInfo.packageName
+                    val label = pm.getApplicationLabel(appInfo).toString()
+                    val versionName = runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pm.getPackageInfo(packageName, 0).versionName
+                        }
+                    }.getOrNull().orEmpty().ifBlank { "1.0" }
+
+                    val detectedGame = isGameApp(appInfo)
+                    val category = prefs.customCategories[packageName] ?: inferCategory(label, packageName)
+
+                    InstalledAppItem(
+                        packageName = packageName,
+                        label = label,
+                        versionName = versionName,
+                        isDetectedGame = detectedGame,
+                        icon = runCatching { pm.getApplicationIcon(appInfo) }.getOrNull(),
+                        isFavorite = prefs.favoritePackages.contains(packageName),
+                        category = category,
+                        launchCount = prefs.launchCounts[packageName] ?: 0,
+                        totalMinutesPlayed = prefs.playMinutes[packageName] ?: 0,
+                        lastLaunchedMillis = prefs.lastLaunched[packageName],
+                        isHidden = prefs.hiddenNonGamePackages.contains(packageName)
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<InstalledAppItem> { it.isFavorite }
+                        .thenByDescending { it.launchCount }
+                        .thenBy { it.label.lowercase() }
+                )
+        }
+
+    fun launchApp(packageName: String): Boolean {
+        val intent = pm.getLaunchIntentForPackage(packageName) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun isGameApp(info: ApplicationInfo): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && info.category == ApplicationInfo.CATEGORY_GAME) {
+            return true
+        }
+        @Suppress("DEPRECATION")
+        if ((info.flags and ApplicationInfo.FLAG_IS_GAME) != 0) {
+            return true
+        }
+        val pkg = info.packageName.lowercase()
+        val keywords = listOf("game", "games", "gaming", "arcade", "play.", "chess", "racing", "soccer", "craft")
+        return keywords.any { pkg.contains(it) }
+    }
+
+    private fun inferCategory(label: String, packageName: String): GameCategory {
+        val haystack = "$label $packageName".lowercase()
+        return when {
+            listOf("race", "racing", "drift", "asphalt", "kart").any { haystack.contains(it) } -> GameCategory.CARRERAS
+            listOf("fc", "fifa", "football", "soccer", "nba", "sport").any { haystack.contains(it) } -> GameCategory.DEPORTES
+            listOf("chess", "tactic", "clash", "strategy", "civilization").any { haystack.contains(it) } -> GameCategory.ESTRATEGIA
+            listOf("rpg", "genshin", "honkai", "diablo", "quest").any { haystack.contains(it) } -> GameCategory.RPG
+            listOf("call of duty", "pubg", "brawl", "strike", "shooter", "action").any { haystack.contains(it) } -> GameCategory.ACCION
+            listOf("adventure", "minecraft", "terraria", "hollow", "zelda").any { haystack.contains(it) } -> GameCategory.AVENTURA
+            else -> GameCategory.OTRO
+        }
+    }
+}
