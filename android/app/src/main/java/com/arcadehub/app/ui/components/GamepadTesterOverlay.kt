@@ -71,7 +71,7 @@ private data class ConnectedControllerInfo(
 
 private fun readConnectedControllers(inputManager: InputManager?): List<ConnectedControllerInfo> {
     if (inputManager == null) return emptyList()
-    return inputManager.inputDeviceIds.mapNotNull { devId ->
+    return inputManager.inputDeviceIds.toList().mapNotNull { devId: Int ->
         val device = InputDevice.getDevice(devId) ?: return@mapNotNull null
         if (device.isVirtual) return@mapNotNull null
         val sources = device.sources
