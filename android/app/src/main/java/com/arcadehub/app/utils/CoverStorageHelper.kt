@@ -103,6 +103,44 @@ object CoverStorageHelper {
         }.getOrNull()
     }
 
+    suspend fun saveBitmapCover(
+        context: Context,
+        packageName: String,
+        source: Bitmap
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.filesDir, "custom_covers").apply { mkdirs() }
+            val safeName = packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val target = File(dir, "$safeName-${System.currentTimeMillis()}.jpg")
+            dir.listFiles { file -> file.name.startsWith("$safeName-") }?.forEach { it.delete() }
+
+            val maxSide = 720
+            val ratio = minOf(
+                maxSide.toFloat() / source.width.coerceAtLeast(1),
+                maxSide.toFloat() / source.height.coerceAtLeast(1),
+                1f
+            )
+            val scaled = if (ratio < 1f) {
+                Bitmap.createScaledBitmap(
+                    source,
+                    (source.width * ratio).toInt().coerceAtLeast(1),
+                    (source.height * ratio).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                source
+            }
+
+            FileOutputStream(target).use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                out.flush()
+            }
+
+            if (scaled !== source) scaled.recycle()
+            target.absolutePath
+        }.getOrNull()
+    }
+
     fun deleteCoverFile(path: String?) {
         if (path.isNullOrBlank()) return
         runCatching { File(path).delete() }

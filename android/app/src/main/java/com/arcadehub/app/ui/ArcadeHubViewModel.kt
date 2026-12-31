@@ -24,7 +24,10 @@ import com.arcadehub.app.turbo.GameTurboOverlayService
 import com.arcadehub.app.updater.AppUpdater
 import com.arcadehub.app.updater.UpdateCheckResult
 import com.arcadehub.app.utils.ConsoleAudioHelper
+import com.arcadehub.app.utils.CoverSearchHelper
+import com.arcadehub.app.utils.CoverSearchResult
 import com.arcadehub.app.utils.CoverStorageHelper
+import com.arcadehub.app.utils.RomFolderScanner
 import com.arcadehub.app.widget.ArcadeHubWidgetProvider
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -331,6 +334,76 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.value = _uiState.value.copy(
                 statusMessage = "ROM \"$cleanedName\" agregada a Emuladores."
             )
+        }
+    }
+
+    fun scanAndImportRomFolder(treeUri: Uri, emulatorPackage: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            _uiState.value = _uiState.value.copy(statusMessage = "Escaneando carpeta de ROMs...")
+            val scanned = RomFolderScanner.scanFolder(app, treeUri)
+            if (scanned.isEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    statusMessage = "No se encontraron ROMs compatibles en esa carpeta."
+                )
+                return@launch
+            }
+            val shortcuts = scanned.map { item ->
+                RomShortcut(
+                    id = UUID.randomUUID().toString(),
+                    name = item.gameTitle,
+                    uriString = item.uri.toString(),
+                    emulatorPackage = emulatorPackage,
+                    coverPath = null
+                )
+            }
+            val added = prefsRepo.addRomShortcutsBatch(shortcuts)
+            ArcadeHubWidgetProvider.updateAllWidgets(app)
+            val msg = if (added > 0) {
+                "Se importaron $added ROMs nuevas a Emuladores."
+            } else {
+                "Todas las ${scanned.size} ROMs encontradas ya estaban importadas."
+            }
+            _uiState.value = _uiState.value.copy(statusMessage = msg)
+        }
+    }
+
+    fun downloadAndSaveOnlineCover(packageName: String, result: CoverSearchResult) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(statusMessage = "Descargando portada...")
+            val bitmap = CoverSearchHelper.downloadCoverBitmap(result)
+            if (bitmap == null) {
+                _uiState.value = _uiState.value.copy(
+                    statusMessage = "No se pudo descargar la portada seleccionada."
+                )
+                return@launch
+            }
+            val savedPath = CoverStorageHelper.saveBitmapCover(app, packageName, bitmap)
+            bitmap.recycle()
+            if (savedPath != null) {
+                prefsRepo.setCustomCoverPath(packageName, savedPath)
+                _uiState.value = _uiState.value.copy(
+                    preferences = _uiState.value.preferences.copy(
+                        customCoverPaths = _uiState.value.preferences.customCoverPaths + (packageName to savedPath)
+                    ),
+                    allApps = _uiState.value.allApps.map { item ->
+                        if (item.packageName == packageName) item.copy(customCoverPath = savedPath) else item
+                    },
+                    statusMessage = "Portada guardada localmente para uso offline."
+                )
+                ArcadeHubWidgetProvider.updateAllWidgets(app)
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    statusMessage = "Error al guardar la portada en el dispositivo."
+                )
+            }
         }
     }
 

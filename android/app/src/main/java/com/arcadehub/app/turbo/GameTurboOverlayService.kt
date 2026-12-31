@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -178,11 +179,22 @@ class GameTurboOverlayService : Service() {
     private var bassBoost: BassBoost? = null
     private var equalizer: Equalizer? = null
 
+    // Historial de los últimos 30 segundos y Filtro Nocturno (luz azul)
+    private val fpsHistory = ArrayDeque<Float>()
+    private val tempHistory = ArrayDeque<Float>()
+    private var maxChartFps: Float = 60f
+    private var nightFilterEnabled: Boolean = false
+    private var nightFilterIntensity: Float = 0.28f
+    private var nightFilterView: View? = null
+
     // Referencias de telemetría del panel
     private var fpsText: TextView? = null
     private var tempText: TextView? = null
     private var tempLabelText: TextView? = null
     private var ramText: TextView? = null
+    private var telemetryGraphView: TelemetryGraphView? = null
+    private var nightFilterBtn: Button? = null
+    private var nightFilterSeek: SeekBar? = null
     private var clockText: TextView? = null
     private var timerText: TextView? = null
     private var boostStatusText: TextView? = null
@@ -477,6 +489,24 @@ class GameTurboOverlayService : Service() {
         metricsRow.addView(ramCard)
         ramText = ramTv
         root.addView(metricsRow)
+        root.addView(spacer(dp(6)))
+
+        // Mini-gráfica lineal en vivo (últimos 30 segundos de FPS y Temperatura)
+        val graphView = TelemetryGraphView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(62)
+            )
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#0B1324"))
+                setStroke(dp(1), Color.parseColor("#3300E5FF"))
+            }
+        }
+        telemetryGraphView = graphView
+        graphView.updateData(fpsHistory.toList(), tempHistory.toList(), maxChartFps)
+        root.addView(graphView)
         root.addView(spacer(dp(8)))
 
         // Temporizador de sesión + alarma rápida (Off / 30m / 60m)
@@ -795,6 +825,61 @@ class GameTurboOverlayService : Service() {
             })
         }
         root.addView(brightnessSeek)
+        root.addView(spacer(dp(6)))
+
+        // Filtro Nocturno (capa ámbar cálida regulable sin bloquear toques)
+        val nightBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#11192A", dp(10))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        val nightRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(
+                TextView(this@GameTurboOverlayService).apply {
+                    text = "Filtro Nocturno (luz azul)"
+                    setTextColor(Color.parseColor("#FDE68A"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+            )
+        }
+        val nBtn = makeHudButton(
+            if (nightFilterEnabled) "ON" else "OFF",
+            if (nightFilterEnabled) "#F59E0B" else "#334155",
+            if (nightFilterEnabled) Color.BLACK else Color.WHITE
+        ) {
+            nightFilterEnabled = !nightFilterEnabled
+            updateNightFilterOverlay()
+            nightFilterBtn?.apply {
+                text = if (nightFilterEnabled) "ON" else "OFF"
+                background = roundedBg(if (nightFilterEnabled) "#F59E0B" else "#334155", dp(8))
+                setTextColor(if (nightFilterEnabled) Color.BLACK else Color.WHITE)
+            }
+            nightFilterSeek?.isEnabled = nightFilterEnabled
+        }
+        nightFilterBtn = nBtn
+        nightRow.addView(nBtn, LinearLayout.LayoutParams(dp(56), dp(26)))
+        nightBox.addView(nightRow)
+
+        val nSeek = SeekBar(this).apply {
+            max = 45 // mapea 10%..55% de opacidad cálida
+            progress = ((nightFilterIntensity - 0.10f) * 100f).toInt().coerceIn(0, 45)
+            isEnabled = nightFilterEnabled
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    nightFilterIntensity = (0.10f + progress / 100f).coerceIn(0.10f, 0.55f)
+                    if (nightFilterEnabled) updateNightFilterOverlay()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        nightFilterSeek = nSeek
+        nightBox.addView(nSeek)
+        root.addView(nightBox)
         root.addView(spacer(dp(8)))
 
         // Fila inferior: Pantalla Apagada / Bolsillo + Cerrar
@@ -862,6 +947,9 @@ class GameTurboOverlayService : Service() {
         tempText = null
         tempLabelText = null
         ramText = null
+        telemetryGraphView = null
+        nightFilterBtn = null
+        nightFilterSeek = null
         clockText = null
         timerText = null
         boostStatusText = null
@@ -1692,11 +1780,50 @@ class GameTurboOverlayService : Service() {
         timerText?.setTextColor(
             Color.parseColor(if (alarmTriggered) "#FACC15" else "#E2E8F0")
         )
+        val sampleFps = if (measuredFps > 0) measuredFps.toFloat() else snap.refreshRateHz.toFloat()
+        maxChartFps = maxOf(60f, snap.refreshRateHz.toFloat(), sampleFps)
+        if (fpsHistory.size >= 30) fpsHistory.removeFirst()
+        fpsHistory.addLast(sampleFps)
+        if (tempHistory.size >= 30) tempHistory.removeFirst()
+        tempHistory.addLast(temp)
+        telemetryGraphView?.updateData(fpsHistory.toList(), tempHistory.toList(), maxChartFps)
+
         dndButton?.let { btn ->
             val on = DeviceTelemetry.isDndActive(this)
             btn.text = if (on) "DND: ON" else "No Molestar"
             btn.background = roundedBg(if (on) "#A855F7" else "#1E2638", dp(10))
         }
+    }
+
+    private fun updateNightFilterOverlay() {
+        val wm = windowManager ?: return
+        if (!nightFilterEnabled) {
+            nightFilterView?.let { view -> runCatching { wm.removeView(view) } }
+            nightFilterView = null
+            return
+        }
+        val alpha = (nightFilterIntensity * 255f).toInt().coerceIn(20, 145)
+        val tintColor = Color.argb(alpha, 255, 138, 0)
+        val existing = nightFilterView
+        if (existing != null) {
+            existing.setBackgroundColor(tintColor)
+            return
+        }
+        val overlay = View(this).apply {
+            setBackgroundColor(tintColor)
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        nightFilterView = overlay
+        runCatching { wm.addView(overlay, params) }
     }
 
     private fun makeMetricView(label: String, initialValue: String): Pair<LinearLayout, TextView> {
@@ -1776,6 +1903,10 @@ class GameTurboOverlayService : Service() {
         releaseProjection()
         hideTouchLockShield()
         hidePanel()
+        nightFilterView?.let { view ->
+            runCatching { windowManager?.removeView(view) }
+        }
+        nightFilterView = null
         crosshairView?.let { view ->
             runCatching { windowManager?.removeView(view) }
         }
@@ -1824,6 +1955,96 @@ class GameTurboOverlayService : Service() {
             canvas.drawLine(cx, cy - radiusPx, cx, cy - gap, strokePaint)
             canvas.drawLine(cx, cy + gap, cx, cy + radiusPx, strokePaint)
             canvas.drawCircle(cx, cy, 3.2f, dotPaint)
+        }
+    }
+
+    private class TelemetryGraphView(context: Context) : View(context) {
+        private var fpsSamples: List<Float> = emptyList()
+        private var tempSamples: List<Float> = emptyList()
+        private var maxFps: Float = 60f
+
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#22334155")
+            strokeWidth = 1.5f
+        }
+        private val fpsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#00E5FF")
+            style = Paint.Style.STROKE
+            strokeWidth = 3.2f
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val tempPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F97316")
+            style = Paint.Style.STROKE
+            strokeWidth = 2.8f
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val legendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP,
+                8.5f,
+                resources.displayMetrics
+            )
+            typeface = Typeface.MONOSPACE
+        }
+        private val fpsPath = Path()
+        private val tempPath = Path()
+
+        fun updateData(fps: List<Float>, temps: List<Float>, fpsCap: Float) {
+            fpsSamples = fps
+            tempSamples = temps
+            maxFps = fpsCap.coerceAtLeast(30f)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val padH = 14f
+            val padTop = 28f
+            val padBottom = 10f
+            val drawW = (width - padH * 2f).coerceAtLeast(1f)
+            val drawH = (height - padTop - padBottom).coerceAtLeast(1f)
+
+            // Líneas horizontales suaves de referencia
+            canvas.drawLine(padH, padTop, width - padH, padTop, gridPaint)
+            canvas.drawLine(padH, padTop + drawH / 2f, width - padH, padTop + drawH / 2f, gridPaint)
+            canvas.drawLine(padH, padTop + drawH, width - padH, padTop + drawH, gridPaint)
+
+            // Leyenda compacta superior
+            legendPaint.color = Color.parseColor("#00E5FF")
+            canvas.drawText("— FPS", padH, 20f, legendPaint)
+            legendPaint.color = Color.parseColor("#F97316")
+            canvas.drawText("— °C", padH + 92f, 20f, legendPaint)
+            legendPaint.color = Color.parseColor("#64748B")
+            canvas.drawText("30s", width - padH - 36f, 20f, legendPaint)
+
+            if (fpsSamples.size >= 2) {
+                fpsPath.reset()
+                val step = drawW / (maxOf(fpsSamples.size - 1, 1)).toFloat()
+                fpsSamples.forEachIndexed { idx, value ->
+                    val x = padH + idx * step
+                    val norm = (value / maxFps).coerceIn(0f, 1f)
+                    val y = padTop + drawH * (1f - norm)
+                    if (idx == 0) fpsPath.moveTo(x, y) else fpsPath.lineTo(x, y)
+                }
+                canvas.drawPath(fpsPath, fpsPaint)
+            }
+
+            if (tempSamples.size >= 2) {
+                tempPath.reset()
+                val minT = 24f
+                val maxT = 48f
+                val step = drawW / (maxOf(tempSamples.size - 1, 1)).toFloat()
+                tempSamples.forEachIndexed { idx, value ->
+                    val x = padH + idx * step
+                    val norm = ((value - minT) / (maxT - minT)).coerceIn(0f, 1f)
+                    val y = padTop + drawH * (1f - norm)
+                    if (idx == 0) tempPath.moveTo(x, y) else tempPath.lineTo(x, y)
+                }
+                canvas.drawPath(tempPath, tempPaint)
+            }
         }
     }
 }

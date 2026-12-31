@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -138,6 +139,8 @@ import com.arcadehub.app.data.WallpaperMode
 import com.arcadehub.app.stats.UsageStatsHelper
 import com.arcadehub.app.ui.components.AmbilightBorderOverlay
 import com.arcadehub.app.ui.components.ConsoleBackdrop
+import com.arcadehub.app.ui.components.CoverSearchDialog
+import com.arcadehub.app.ui.components.GamepadTesterOverlay
 import com.arcadehub.app.ui.components.GamingTelemetryBar
 import com.arcadehub.app.ui.components.extractGameAmbientColors
 import com.arcadehub.app.ui.layouts.AppIconImage
@@ -183,12 +186,14 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     var showProfilesDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showVisualSettingsDialog by remember { mutableStateOf(false) }
+    var showGamepadTester by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var contextMenuPackage by remember { mutableStateOf<String?>(null) }
     var notesTargetPackage by remember { mutableStateOf<String?>(null) }
     var coverTargetPackage by remember { mutableStateOf<String?>(null) }
+    var coverSearchTargetPackage by remember { mutableStateOf<String?>(null) }
     var focusedGameIndex by remember { mutableIntStateOf(0) }
 
     val coverPickerLauncher = rememberLauncherForActivityResult(
@@ -301,8 +306,9 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     val topBarContentColor = if (isCyber) Color(0xFF00F0FF) else MaterialTheme.colorScheme.onBackground
 
     val anyDialogOpen = showStylePicker || showAddGameDialog || showAddRomDialog || showProfilesDialog ||
-        showSettingsDialog || showVisualSettingsDialog || showNewFolderDialog || showUpdateDialog ||
-        contextMenuPackage != null || notesTargetPackage != null
+        showSettingsDialog || showVisualSettingsDialog || showGamepadTester ||
+        showNewFolderDialog || showUpdateDialog ||
+        contextMenuPackage != null || notesTargetPackage != null || coverSearchTargetPackage != null
 
     // Bloque unificado de controles (en Landscape vive DENTRO del contenedor desplazable)
     val headerChrome: @Composable () -> Unit = {
@@ -735,6 +741,12 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 profileLabel = state.optimizingProfileLabel.orEmpty()
             )
         }
+
+        if (showGamepadTester) {
+            GamepadTesterOverlay(
+                onClose = { showGamepadTester = false }
+            )
+        }
     }
 
     if (showStylePicker) {
@@ -780,6 +792,10 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 viewModel.addRomShortcut(name, romUri, emulatorPkg, coverUri)
                 showAddRomDialog = false
             },
+            onScanFolder = { treeUri, emulatorPkg ->
+                viewModel.scanAndImportRomFolder(treeUri, emulatorPkg)
+                showAddRomDialog = false
+            },
             onDismiss = { showAddRomDialog = false }
         )
     }
@@ -807,6 +823,10 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
             onOpenVisualSettings = {
                 showSettingsDialog = false
                 showVisualSettingsDialog = true
+            },
+            onOpenGamepadTester = {
+                showSettingsDialog = false
+                showGamepadTester = true
             },
             onSetAsHomeLauncher = { UsageStatsHelper.openHomeLauncherSettings(context) },
             onOpenUsageStatsPermission = { UsageStatsHelper.openUsageStatsSettings(context) },
@@ -848,6 +868,10 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 contextMenuPackage = null
                 coverPickerLauncher.launch("image/*")
             },
+            onSearchCoverOnline = {
+                coverSearchTargetPackage = contextGame.packageName
+                contextMenuPackage = null
+            },
             onRestoreIcon = {
                 viewModel.clearCustomCover(contextGame.packageName)
             },
@@ -876,6 +900,20 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 contextMenuPackage = null
             },
             onDismiss = { contextMenuPackage = null }
+        )
+    }
+
+    val coverSearchGame = coverSearchTargetPackage?.let { pkg ->
+        state.allApps.firstOrNull { it.packageName == pkg }
+    }
+    if (coverSearchGame != null) {
+        CoverSearchDialog(
+            initialQuery = coverSearchGame.label,
+            onSelectCover = { result ->
+                viewModel.downloadAndSaveOnlineCover(coverSearchGame.packageName, result)
+                coverSearchTargetPackage = null
+            },
+            onDismiss = { coverSearchTargetPackage = null }
         )
     }
 
@@ -1077,6 +1115,7 @@ private fun QuickSettingsDialog(
     ambilightEnabled: Boolean,
     onToggleAutoBoost: (Boolean) -> Unit,
     onOpenVisualSettings: () -> Unit,
+    onOpenGamepadTester: () -> Unit,
     onSetAsHomeLauncher: () -> Unit,
     onOpenUsageStatsPermission: () -> Unit,
     onOpenGameProfiles: () -> Unit,
@@ -1090,6 +1129,30 @@ private fun QuickSettingsDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenGamepadTester)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.SportsEsports, contentDescription = null, tint = Color(0xFF10B981))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Probar Mando", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                text = "Detecta controles BT/USB, batería y botones en vivo.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1233,6 +1296,7 @@ private fun GameContextMenuDialog(
     availableFolders: List<String>,
     iconAsset: CachedIconAsset?,
     onChangeCover: () -> Unit,
+    onSearchCoverOnline: () -> Unit,
     onRestoreIcon: () -> Unit,
     onOpenNotes: () -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -1281,32 +1345,45 @@ private fun GameContextMenuDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onChangeCover,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Cambiar carátula", fontSize = 11.sp, maxLines = 1)
-                        }
+                            Button(
+                                onClick = onChangeCover,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Galería", fontSize = 11.sp, maxLines = 1)
+                            }
 
-                        OutlinedButton(
-                            onClick = onToggleFavorite,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (game.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = "Favorito",
-                                tint = if (game.isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            OutlinedButton(
+                                onClick = onSearchCoverOnline,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Buscar portada", fontSize = 11.sp, maxLines = 1)
+                            }
+
+                            OutlinedButton(
+                                onClick = onToggleFavorite,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (game.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = "Favorito",
+                                    tint = if (game.isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1976,6 +2053,7 @@ private fun AddRomDialog(
     isEmulator: (InstalledAppItem) -> Boolean,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onSave: (name: String, romUri: Uri, emulatorPackage: String, coverUri: Uri?) -> Unit,
+    onScanFolder: (treeUri: Uri, emulatorPackage: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2006,6 +2084,15 @@ private fun AddRomDialog(
         }
     }
 
+    val folderTreePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        val emuPkg = selectedEmulatorPkg
+        if (treeUri != null && !emuPkg.isNullOrBlank()) {
+            onScanFolder(treeUri, emuPkg)
+        }
+    }
+
     val coverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
@@ -2031,6 +2118,27 @@ private fun AddRomDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
+                    Button(
+                        enabled = selectedEmulatorPkg != null,
+                        onClick = { folderTreePicker.launch(null) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Escanear carpeta completa", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                item {
+                    Text(
+                        text = "Importa en lote .iso, .chd, .cso, .bin, .cue, .nsp, .xci, .gba, .nds, .3ds, .zip y .7z vinculadas al emulador elegido abajo.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                item {
                     OutlinedButton(
                         onClick = { romDocPicker.launch(arrayOf("*/*")) },
                         modifier = Modifier.fillMaxWidth(),
@@ -2039,7 +2147,7 @@ private fun AddRomDialog(
                         Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = selectedRomFileName ?: "Seleccionar archivo ROM / ISO",
+                            text = selectedRomFileName ?: "Seleccionar archivo individual",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             fontSize = 12.sp

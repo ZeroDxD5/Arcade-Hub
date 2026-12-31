@@ -250,6 +250,26 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun addRomShortcutsBatch(shortcuts: List<RomShortcut>): Int {
+        if (shortcuts.isEmpty()) return 0
+        var addedCount = 0
+        context.arcadeDataStore.edit { prefs ->
+            val current = decodeRomShortcuts(prefs[Keys.ROM_SHORTCUTS_JSON]).toMutableList()
+            val existingKeys = current.map { "${it.uriString}|${it.emulatorPackage}" }.toMutableSet()
+            shortcuts.forEach { rom ->
+                val dedupeKey = "${rom.uriString}|${rom.emulatorPackage}"
+                if (existingKeys.add(dedupeKey)) {
+                    current.add(rom)
+                    addedCount++
+                }
+            }
+            if (addedCount > 0) {
+                prefs[Keys.ROM_SHORTCUTS_JSON] = encodeRomShortcuts(current)
+            }
+        }
+        return addedCount
+    }
+
     suspend fun removeRomShortcut(id: String): RomShortcut? {
         var removed: RomShortcut? = null
         context.arcadeDataStore.edit { prefs ->

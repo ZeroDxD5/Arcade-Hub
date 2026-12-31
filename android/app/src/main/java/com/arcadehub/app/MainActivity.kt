@@ -2,6 +2,8 @@ package com.arcadehub.app
 
 import android.content.pm.ActivityInfo
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +15,7 @@ import com.arcadehub.app.ui.ArcadeHubApp
 import com.arcadehub.app.ui.ArcadeHubViewModel
 import com.arcadehub.app.ui.theme.ArcadeHubTheme
 import com.arcadehub.app.utils.ConsoleAudioHelper
+import com.arcadehub.app.utils.GamepadEventBus
 
 class MainActivity : ComponentActivity() {
 
@@ -43,6 +46,22 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.recordReturnedSessionIfAny()
         viewModel.refreshTelemetry()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (GamepadEventBus.isTesterActive) {
+            val handled = GamepadEventBus.onKeyEvent?.invoke(event) ?: false
+            if (handled) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (GamepadEventBus.isTesterActive) {
+            val handled = GamepadEventBus.onMotionEvent?.invoke(ev) ?: false
+            if (handled) return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
     }
 
     override fun onDestroy() {
