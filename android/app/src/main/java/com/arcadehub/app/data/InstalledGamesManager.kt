@@ -63,6 +63,7 @@ class InstalledGamesManager(private val context: Context) {
                         isFavorite = prefs.favoritePackages.contains(packageName),
                         isInLibrary = isInLibrary,
                         category = category,
+                        performanceProfile = prefs.gameProfiles[packageName] ?: prefs.defaultProfile,
                         launchCount = prefs.launchCounts[packageName] ?: 0,
                         totalMinutesPlayed = prefs.playMinutes[packageName] ?: 0,
                         lastLaunchedMillis = prefs.lastLaunched[packageName]

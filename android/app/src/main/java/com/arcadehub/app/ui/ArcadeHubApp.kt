@@ -69,7 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arcadehub.app.data.InstalledAppItem
 import com.arcadehub.app.data.LayoutStyle
+import com.arcadehub.app.data.PerformanceProfile
 import com.arcadehub.app.data.ThemeMode
+import com.arcadehub.app.ui.components.GamingTelemetryBar
 import com.arcadehub.app.ui.layouts.AppIconImage
 import com.arcadehub.app.ui.layouts.BentoDashboardLayout
 import com.arcadehub.app.ui.layouts.CachedIconAsset
@@ -77,6 +79,7 @@ import com.arcadehub.app.ui.layouts.CyberpunkHudLayout
 import com.arcadehub.app.ui.layouts.PhysicalShelfLayout
 import com.arcadehub.app.ui.layouts.SwitchConsoleLayout
 import com.arcadehub.app.ui.layouts.buildIconAsset
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,8 +93,17 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         instantLayoutStyle = state.preferences.layoutStyle
     }
 
+    // Actualización de telemetría real en vivo cada 2 segundos
+    LaunchedEffect(Unit) {
+        while (true) {
+            viewModel.refreshTelemetry()
+            delay(2000L)
+        }
+    }
+
     var showStylePicker by remember { mutableStateOf(false) }
     var showAddGameDialog by remember { mutableStateOf(false) }
+    var showProfilesDialog by remember { mutableStateOf(false) }
 
     // Caché en memoria de íconos + color dominante
     val iconCache = remember { mutableMapOf<String, CachedIconAsset>() }
@@ -103,15 +115,18 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         return asset
     }
 
+    val libraryGames = remember(state.allApps) {
+        state.allApps.filter { it.isInLibrary }
+    }
+
     val filteredGames = remember(
-        state.allApps,
+        libraryGames,
         state.searchQuery,
         state.favoritesOnly,
         state.selectedCategory
     ) {
         val q = state.searchQuery.trim().lowercase()
-        state.allApps.filter { app ->
-            if (!app.isInLibrary) return@filter false
+        libraryGames.filter { app ->
             if (state.favoritesOnly && !app.isFavorite) return@filter false
             if (state.selectedCategory != null && app.category != state.selectedCategory) return@filter false
             if (q.isNotEmpty() &&
@@ -188,6 +203,19 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            // Barra compacta de telemetría en vivo estilo Samsung Gaming Hub
+            GamingTelemetryBar(
+                snapshot = state.telemetry,
+                activeProfile = state.preferences.defaultProfile,
+                gameTurboEnabled = state.preferences.gameTurboEnabled,
+                isBoosting = state.isBoostingRam,
+                isCyberStyle = isCyber,
+                onBoostRam = viewModel::boostRamNow,
+                onSelectProfile = viewModel::setDefaultProfile,
+                onOpenGameProfiles = { showProfilesDialog = true },
+                onToggleGameTurbo = viewModel::setGameTurboEnabled
+            )
+
             // Barra de acciones rápidas (en Estantería vive en su dock flotante inferior)
             if (instantLayoutStyle != LayoutStyle.PHYSICAL_SHELF) {
                 Row(
@@ -295,6 +323,15 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         )
     }
 
+    if (showProfilesDialog) {
+        GameProfilesDialog(
+            games = libraryGames,
+            getIconAsset = ::getCachedIcon,
+            onSetProfile = { pkg, profile -> viewModel.setGameProfile(pkg, profile) },
+            onDismiss = { showProfilesDialog = false }
+        )
+    }
+
     if (showAddGameDialog) {
         AddGamePickerDialog(
             allApps = state.allApps,
@@ -339,6 +376,102 @@ private fun EmptyLibraryState(
             }
         }
     }
+}
+
+@Composable
+private fun GameProfilesDialog(
+    games: List<InstalledAppItem>,
+    getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
+    onSetProfile: (String, PerformanceProfile) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Perfiles por juego", fontWeight = FontWeight.Bold) },
+        text = {
+            if (games.isEmpty()) {
+                Text(
+                    "Agregá juegos a tu biblioteca para asignarles un perfil de rendimiento individual.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(games, key = { it.packageName }) { app ->
+                        val asset = getIconAsset(app)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                AppIconImage(
+                                    label = app.label,
+                                    iconAsset = asset,
+                                    fallbackFontSize = 12.sp,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = app.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PerformanceProfile.entries.forEach { profile ->
+                                    val selected = app.performanceProfile == profile
+                                    val color = when (profile) {
+                                        PerformanceProfile.BATTERY_SAVER -> Color(0xFF10B981)
+                                        PerformanceProfile.BALANCED -> Color(0xFF3B82F6)
+                                        PerformanceProfile.TURBO -> Color(0xFFF97316)
+                                    }
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { onSetProfile(app.packageName, profile) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selected) color.copy(alpha = 0.22f) else Color.Transparent,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) color else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                        )
+                                    ) {
+                                        Text(
+                                            text = profile.shortLabel,
+                                            textAlign = TextAlign.Center,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Listo") }
+        }
+    )
 }
 
 @Composable

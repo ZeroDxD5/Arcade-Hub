@@ -1,6 +1,7 @@
 package com.arcadehub.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -18,6 +19,9 @@ class PreferencesRepository(private val context: Context) {
         val ADDED_PACKAGES = stringSetPreferencesKey("added_packages")
         val REMOVED_PACKAGES = stringSetPreferencesKey("removed_packages")
         val CATEGORIES_JSON = stringPreferencesKey("categories_json")
+        val GAME_PROFILES_JSON = stringPreferencesKey("game_profiles_json")
+        val DEFAULT_PROFILE = stringPreferencesKey("default_profile")
+        val GAME_TURBO_ENABLED = booleanPreferencesKey("game_turbo_enabled")
         val LAUNCH_COUNTS_JSON = stringPreferencesKey("launch_counts_json")
         val PLAY_MINUTES_JSON = stringPreferencesKey("play_minutes_json")
         val LAST_LAUNCHED_JSON = stringPreferencesKey("last_launched_json")
@@ -32,6 +36,10 @@ class PreferencesRepository(private val context: Context) {
             removedPackages = prefs[Keys.REMOVED_PACKAGES] ?: emptySet(),
             customCategories = decodeStringMap(prefs[Keys.CATEGORIES_JSON])
                 .mapValues { GameCategory.fromStored(it.value) },
+            gameProfiles = decodeStringMap(prefs[Keys.GAME_PROFILES_JSON])
+                .mapValues { PerformanceProfile.fromStored(it.value) },
+            defaultProfile = PerformanceProfile.fromStored(prefs[Keys.DEFAULT_PROFILE]),
+            gameTurboEnabled = prefs[Keys.GAME_TURBO_ENABLED] ?: false,
             launchCounts = decodeIntMap(prefs[Keys.LAUNCH_COUNTS_JSON]),
             playMinutes = decodeIntMap(prefs[Keys.PLAY_MINUTES_JSON]),
             lastLaunched = decodeLongMap(prefs[Keys.LAST_LAUNCHED_JSON]),
@@ -71,6 +79,26 @@ class PreferencesRepository(private val context: Context) {
             val current = decodeStringMap(prefs[Keys.CATEGORIES_JSON]).toMutableMap()
             current[packageName] = category.name
             prefs[Keys.CATEGORIES_JSON] = encodeMap(current)
+        }
+    }
+
+    suspend fun setGameProfile(packageName: String, profile: PerformanceProfile) {
+        context.arcadeDataStore.edit { prefs ->
+            val current = decodeStringMap(prefs[Keys.GAME_PROFILES_JSON]).toMutableMap()
+            current[packageName] = profile.name
+            prefs[Keys.GAME_PROFILES_JSON] = encodeMap(current)
+        }
+    }
+
+    suspend fun setDefaultProfile(profile: PerformanceProfile) {
+        context.arcadeDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_PROFILE] = profile.name
+        }
+    }
+
+    suspend fun setGameTurboEnabled(enabled: Boolean) {
+        context.arcadeDataStore.edit { prefs ->
+            prefs[Keys.GAME_TURBO_ENABLED] = enabled
         }
     }
 

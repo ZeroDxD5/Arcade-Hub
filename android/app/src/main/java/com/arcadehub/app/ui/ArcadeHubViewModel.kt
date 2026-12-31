@@ -8,21 +8,30 @@ import com.arcadehub.app.data.GameCategory
 import com.arcadehub.app.data.InstalledAppItem
 import com.arcadehub.app.data.InstalledGamesManager
 import com.arcadehub.app.data.LayoutStyle
+import com.arcadehub.app.data.PerformanceProfile
 import com.arcadehub.app.data.PreferencesRepository
 import com.arcadehub.app.data.ThemeMode
 import com.arcadehub.app.export.PdfCatalogExporter
 import com.arcadehub.app.export.WhatsAppShareHelper
+import com.arcadehub.app.turbo.DeviceTelemetry
+import com.arcadehub.app.turbo.DeviceTelemetrySnapshot
+import com.arcadehub.app.turbo.GameTurboOverlayService
 import com.arcadehub.app.updater.AppUpdater
 import com.arcadehub.app.updater.UpdateCheckResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ArcadeUiState(
     val allApps: List<InstalledAppItem> = emptyList(),
     val preferences: ArcadePreferences = ArcadePreferences(),
+    val telemetry: DeviceTelemetrySnapshot = DeviceTelemetrySnapshot(),
+    val isBoostingRam: Boolean = false,
     val searchQuery: String = "",
     val favoritesOnly: Boolean = false,
     val selectedCategory: GameCategory? = null,
@@ -39,7 +48,9 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
     private val gamesManager = InstalledGamesManager(application)
     private val pdfExporter = PdfCatalogExporter(application)
 
-    private val _uiState = MutableStateFlow(ArcadeUiState())
+    private val _uiState = MutableStateFlow(
+        ArcadeUiState(telemetry = DeviceTelemetry.readSnapshot(application))
+    )
     val uiState: StateFlow<ArcadeUiState> = _uiState.asStateFlow()
 
     init {
@@ -53,6 +64,75 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
         }
+    }
+
+    fun refreshTelemetry() {
+        val snap = DeviceTelemetry.readSnapshot(getApplication())
+        _uiState.value = _uiState.value.copy(telemetry = snap)
+    }
+
+    fun boostRamNow() {
+        if (_uiState.value.isBoostingRam) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isBoostingRam = true)
+            val result = withContext(Dispatchers.IO) {
+                DeviceTelemetry.boostRam(getApplication())
+            }
+            delay(320L)
+            val msg = if (result.freedMb > 0) {
+                "RAM optimizada: +${result.freedMb} MB liberados."
+            } else {
+                "RAM optimizada: ${result.snapshotAfter.freeRamPercent}% disponible."
+            }
+            _uiState.value = _uiState.value.copy(
+                telemetry = result.snapshotAfter,
+                isBoostingRam = false,
+                statusMessage = msg
+            )
+        }
+    }
+
+    fun setDefaultProfile(profile: PerformanceProfile) {
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(defaultProfile = profile),
+            statusMessage = "Perfil activo: ${profile.label}"
+        )
+        viewModelScope.launch { prefsRepo.setDefaultProfile(profile) }
+    }
+
+    fun setGameProfile(packageName: String, profile: PerformanceProfile) {
+        _uiState.value = _uiState.value.copy(
+            allApps = _uiState.value.allApps.map { item ->
+                if (item.packageName == packageName) item.copy(performanceProfile = profile) else item
+            },
+            preferences = _uiState.value.preferences.copy(
+                gameProfiles = _uiState.value.preferences.gameProfiles + (packageName to profile)
+            )
+        )
+        viewModelScope.launch { prefsRepo.setGameProfile(packageName, profile) }
+    }
+
+    fun setGameTurboEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        if (enabled && !DeviceTelemetry.canDrawOverlays(app)) {
+            DeviceTelemetry.openOverlayPermissionSettings(app)
+            _uiState.value = _uiState.value.copy(
+                statusMessage = "Activá el permiso 'Mostrar sobre otras apps' para Game Turbo."
+            )
+            return
+        }
+        if (!enabled) {
+            GameTurboOverlayService.stop(app)
+        }
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(gameTurboEnabled = enabled),
+            statusMessage = if (enabled) {
+                "Game Turbo flotante activado."
+            } else {
+                "Game Turbo flotante desactivado."
+            }
+        )
+        viewModelScope.launch { prefsRepo.setGameTurboEnabled(enabled) }
     }
 
     fun updateSearch(query: String) {
@@ -94,7 +174,6 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setLayoutStyle(style: LayoutStyle) {
-        // Cambio instantáneo en memoria antes de persistir en DataStore
         _uiState.value = _uiState.value.copy(
             preferences = _uiState.value.preferences.copy(layoutStyle = style)
         )
@@ -118,17 +197,53 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
             val loaded = gamesManager.loadInstalledApps(_uiState.value.preferences)
             _uiState.value = _uiState.value.copy(
                 allApps = loaded,
+                telemetry = DeviceTelemetry.readSnapshot(getApplication()),
                 statusMessage = "Biblioteca actualizada."
             )
         }
     }
 
     fun launchApp(packageName: String) {
-        val launched = gamesManager.launchApp(packageName)
-        if (launched) {
-            viewModelScope.launch { prefsRepo.recordLaunch(packageName, estimatedMinutes = 15) }
-        } else {
-            _uiState.value = _uiState.value.copy(statusMessage = "No se pudo iniciar la aplicación.")
+        val app = getApplication<Application>()
+        val target = _uiState.value.allApps.firstOrNull { it.packageName == packageName }
+        val profile = target?.performanceProfile ?: _uiState.value.preferences.defaultProfile
+        val turboEnabled = _uiState.value.preferences.gameTurboEnabled
+
+        viewModelScope.launch {
+            val brightnessTarget = when (profile) {
+                PerformanceProfile.BATTERY_SAVER -> 0.30f
+                PerformanceProfile.BALANCED -> -1f
+                PerformanceProfile.TURBO -> 1.0f
+            }
+
+            if (profile == PerformanceProfile.TURBO) {
+                withContext(Dispatchers.IO) {
+                    DeviceTelemetry.boostRam(app, excludePackage = packageName)
+                }
+                if (DeviceTelemetry.hasDndPermission(app)) {
+                    DeviceTelemetry.setDndEnabled(app, true)
+                }
+            }
+
+            if (brightnessTarget > 0f) {
+                DeviceTelemetry.applySystemBrightnessIfAllowed(app, brightnessTarget)
+            }
+
+            if (turboEnabled && DeviceTelemetry.canDrawOverlays(app)) {
+                GameTurboOverlayService.start(
+                    context = app,
+                    gamePackage = packageName,
+                    gameLabel = target?.label ?: "Juego",
+                    initialBrightness = brightnessTarget
+                )
+            }
+
+            val launched = gamesManager.launchApp(packageName)
+            if (launched) {
+                prefsRepo.recordLaunch(packageName, estimatedMinutes = 15)
+            } else {
+                _uiState.value = _uiState.value.copy(statusMessage = "No se pudo iniciar la aplicación.")
+            }
         }
     }
 
