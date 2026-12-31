@@ -21,7 +21,7 @@ class PreferencesRepository(private val context: Context) {
         val LAUNCH_COUNTS_JSON = stringPreferencesKey("launch_counts_json")
         val PLAY_MINUTES_JSON = stringPreferencesKey("play_minutes_json")
         val LAST_LAUNCHED_JSON = stringPreferencesKey("last_launched_json")
-        val VIEW_MODE = stringPreferencesKey("view_mode")
+        val LAYOUT_STYLE = stringPreferencesKey("layout_style")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
@@ -35,9 +35,7 @@ class PreferencesRepository(private val context: Context) {
             launchCounts = decodeIntMap(prefs[Keys.LAUNCH_COUNTS_JSON]),
             playMinutes = decodeIntMap(prefs[Keys.PLAY_MINUTES_JSON]),
             lastLaunched = decodeLongMap(prefs[Keys.LAST_LAUNCHED_JSON]),
-            viewMode = runCatching {
-                LibraryViewMode.valueOf(prefs[Keys.VIEW_MODE] ?: LibraryViewMode.GRID.name)
-            }.getOrDefault(LibraryViewMode.GRID),
+            layoutStyle = LayoutStyle.fromStored(prefs[Keys.LAYOUT_STYLE]),
             themeMode = runCatching {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name)
             }.getOrDefault(ThemeMode.DARK)
@@ -95,9 +93,9 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setViewMode(mode: LibraryViewMode) {
+    suspend fun setLayoutStyle(style: LayoutStyle) {
         context.arcadeDataStore.edit { prefs ->
-            prefs[Keys.VIEW_MODE] = mode.name
+            prefs[Keys.LAYOUT_STYLE] = style.name
         }
     }
 

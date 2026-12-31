@@ -1,0 +1,326 @@
+package com.arcadehub.app.ui.layouts
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.arcadehub.app.data.InstalledAppItem
+
+/**
+ * DISEÑO 3: PANEL BENTO / DASHBOARD ASIMÉTRICO (Estilo Xbox / Steam Big Picture)
+ * - Tarjeta gigante arriba a la izquierda para "Último juego jugado".
+ * - Dos tarjetas medianas a la derecha para los 2 "Más jugados".
+ * - Debajo fila horizontal deslizable con el resto de la colección.
+ */
+@Composable
+fun BentoDashboardLayout(
+    games: List<InstalledAppItem>,
+    getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
+    onLaunch: (InstalledAppItem) -> Unit
+) {
+    if (games.isEmpty()) return
+
+    val lastPlayed = games.maxByOrNull { it.lastLaunchedMillis ?: 0L } ?: games.first()
+    val mostPlayed = games
+        .filter { it.packageName != lastPlayed.packageName }
+        .sortedByDescending { it.launchCount }
+        .take(2)
+    val usedPackages = buildSet {
+        add(lastPlayed.packageName)
+        mostPlayed.forEach { add(it.packageName) }
+    }
+    val collection = games.filterNot { it.packageName in usedPackages }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        // Fila Bento asimétrica superior
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Tarjeta gigante izquierda: Último juego jugado
+            val lastAsset = getIconAsset(lastPlayed)
+            val lastAccent = lastAsset?.accent ?: MaterialTheme.colorScheme.primary
+            Surface(
+                modifier = Modifier
+                    .weight(1.32f)
+                    .fillMaxHeight()
+                    .clickable { onLaunch(lastPlayed) },
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.5.dp, lastAccent.copy(alpha = 0.55f)),
+                shadowElevation = 6.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    lastAccent.copy(alpha = 0.65f),
+                                    MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        )
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = "ÚLTIMO JUGADO",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp,
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+
+                    AppIconImage(
+                        label = lastPlayed.label,
+                        iconAsset = lastAsset,
+                        fallbackFontSize = 36.sp,
+                        modifier = Modifier
+                            .size(92.dp)
+                            .align(Alignment.Center)
+                            .clip(RoundedCornerShape(22.dp))
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomStart)
+                    ) {
+                        Text(
+                            text = lastPlayed.label,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = lastAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Continuar · ${lastPlayed.launchCount}x",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Columna derecha: 2 tarjetas medianas para "Más jugados"
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                mostPlayed.forEachIndexed { idx, item ->
+                    val asset = getIconAsset(item)
+                    val accent = asset?.accent ?: MaterialTheme.colorScheme.primary
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clickable { onLaunch(item) },
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.45f)),
+                        shadowElevation = 4.dp
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            accent.copy(alpha = 0.42f),
+                                            MaterialTheme.colorScheme.surface
+                                        )
+                                    )
+                                )
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = "TOP #${idx + 1}",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .background(Color.Black.copy(alpha = 0.38f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                            Column(
+                                modifier = Modifier.align(Alignment.BottomStart),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AppIconImage(
+                                    label = item.label,
+                                    iconAsset = asset,
+                                    fallbackFontSize = 18.sp,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.launchCount} sesiones",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sección inferior: fila horizontal deslizable con el resto de la colección
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (collection.isNotEmpty()) "Tu colección" else "Todos tus títulos",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${if (collection.isNotEmpty()) collection.size else games.size} juegos",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            val rowItems = if (collection.isNotEmpty()) collection else games
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(end = 8.dp)
+            ) {
+                items(rowItems, key = { it.packageName }) { item ->
+                    val asset = getIconAsset(item)
+                    val accent = asset?.accent ?: MaterialTheme.colorScheme.primary
+                    Surface(
+                        modifier = Modifier
+                            .width(196.dp)
+                            .height(142.dp)
+                            .clickable { onLaunch(item) },
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
+                        shadowElevation = 3.dp
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            accent.copy(alpha = 0.36f),
+                                            MaterialTheme.colorScheme.surface
+                                        )
+                                    )
+                                )
+                                .padding(12.dp)
+                        ) {
+                            if (item.isFavorite) {
+                                Icon(
+                                    imageVector = Icons.Default.Favorite,
+                                    contentDescription = "Favorito",
+                                    tint = Color(0xFFF59E0B),
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .align(Alignment.TopEnd)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.align(Alignment.BottomStart),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AppIconImage(
+                                    label = item.label,
+                                    iconAsset = asset,
+                                    fallbackFontSize = 18.sp,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.category.label} · ${item.launchCount}x",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}

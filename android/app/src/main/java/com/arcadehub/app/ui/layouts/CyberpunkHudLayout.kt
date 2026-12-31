@@ -1,0 +1,324 @@
+package com.arcadehub.app.ui.layouts
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.arcadehub.app.data.InstalledAppItem
+
+/**
+ * DISEÑO 2: MODO TERMINAL / CYBERPUNK HUD (Estilo Hacker / Retro Futurista)
+ * - Fondo negro puro (#000000), cuadrícula sutil, bordes angulares cortados y tipografía monoespaciada.
+ * - Lista técnica compacta (paquete + contador de sesiones) + visor/radar con botón "EJECUTAR".
+ */
+@Composable
+fun CyberpunkHudLayout(
+    games: List<InstalledAppItem>,
+    getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
+    onLaunch: (InstalledAppItem) -> Unit
+) {
+    if (games.isEmpty()) return
+
+    var selectedPkg by remember(games) { mutableStateOf(games.first().packageName) }
+    val activeGame = games.firstOrNull { it.packageName == selectedPkg } ?: games.first()
+    val activeAsset = getIconAsset(activeGame)
+
+    val hudCyan = Color(0xFF00F0FF)
+    val hudViolet = Color(0xFFB026FF)
+    val hudGreen = Color(0xFF00FF9C)
+    val cutShape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp)
+    val cutSmall = CutCornerShape(topEnd = 8.dp, bottomStart = 8.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF000000))
+    ) {
+        // Cuadrícula táctica de fondo
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val step = 34.dp.toPx()
+            val lineColor = hudCyan.copy(alpha = 0.08f)
+            var x = 0f
+            while (x < size.width) {
+                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                x += step
+            }
+            var y = 0f
+            while (y < size.height) {
+                drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                y += step
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Visor / Radar superior de lanzamiento rápido
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = cutShape,
+                color = Color(0xFF050A0F),
+                border = BorderStroke(1.2.dp, hudCyan.copy(alpha = 0.72f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "HUD::VISOR_ACTIVO",
+                            color = hudCyan,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "SES:${activeGame.launchCount.toString().padStart(3, '0')}",
+                            color = hudGreen,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Mira / Radar alrededor del ícono
+                        Box(
+                            modifier = Modifier.size(86.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(
+                                    color = hudCyan.copy(alpha = 0.55f),
+                                    style = Stroke(width = 1.5f)
+                                )
+                                drawCircle(
+                                    color = hudViolet.copy(alpha = 0.65f),
+                                    radius = size.minDimension * 0.39f,
+                                    style = Stroke(width = 1f)
+                                )
+                                val c = center
+                                drawLine(hudCyan, Offset(c.x, 0f), Offset(c.x, 12f), 2f)
+                                drawLine(hudCyan, Offset(c.x, size.height - 12f), Offset(c.x, size.height), 2f)
+                                drawLine(hudCyan, Offset(0f, c.y), Offset(12f, c.y), 2f)
+                                drawLine(hudCyan, Offset(size.width - 12f, c.y), Offset(size.width, c.y), 2f)
+                            }
+                            AppIconImage(
+                                label = activeGame.label,
+                                iconAsset = activeAsset,
+                                fallbackFontSize = 20.sp,
+                                fallbackColor = Color(0xFF101824),
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(cutSmall)
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeGame.label.uppercase(),
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "PKG> ${activeGame.packageName}",
+                                color = hudCyan.copy(alpha = 0.8f),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "VER> ${activeGame.versionName} | CAT> ${activeGame.category.label.uppercase()}",
+                                color = hudViolet.copy(alpha = 0.9f),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = { onLaunch(activeGame) },
+                                shape = cutSmall,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = hudCyan,
+                                    contentColor = Color.Black
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "EJECUTAR",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    letterSpacing = 1.5.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Encabezado de tabla técnica
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(BorderStroke(1.dp, hudCyan.copy(alpha = 0.35f)), cutSmall)
+                    .background(Color(0xFF071117))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "ID  PAQUETE / MÓDULO",
+                    color = hudCyan,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "SESIONES",
+                    color = hudCyan,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            // Lista técnica compacta
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(bottom = 18.dp)
+            ) {
+                itemsIndexed(games, key = { _, item -> item.packageName }) { index, item ->
+                    val isSelected = item.packageName == activeGame.packageName
+                    val borderColor = if (isSelected) hudGreen else hudCyan.copy(alpha = 0.25f)
+                    val bgColor = if (isSelected) Color(0xFF082018) else Color(0xFF04080C)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(cutSmall)
+                            .background(bgColor)
+                            .border(BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor), cutSmall)
+                            .clickable {
+                                if (isSelected) {
+                                    onLaunch(item)
+                                } else {
+                                    selectedPkg = item.packageName
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = (index + 1).toString().padStart(2, '0'),
+                                color = if (isSelected) hudGreen else hudViolet,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.label.uppercase(),
+                                    color = if (isSelected) hudGreen else Color(0xFFE2E8F0),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.packageName,
+                                    color = Color(0xFF64748B),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Text(
+                            text = "[${item.launchCount.toString().padStart(2, '0')}]",
+                            color = if (isSelected) hudCyan else hudGreen.copy(alpha = 0.85f),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

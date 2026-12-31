@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Todo centrado estrictamente en la zona segura (21..87) -->
+
+    <!-- Halo exterior sutil -->
+    <path
+        android:pathData="M54,54m-29,0a29,29 0,1 1,58 0a29,29 0,1 1,-58 0"
+        android:fillColor="#1A00E5FF" />
+
+    <!-- Gatillos superiores L / R -->
+    <path
+        android:pathData="M33,40 L43,40 C44.5,40 45,41 45,42 L31,42 C31,41 31.5,40 33,40 Z"
+        android:fillColor="#00E5FF" />
+    <path
+        android:pathData="M65,40 L75,40 C76.5,40 77,41 77,42 L63,42 C63,41 63.5,40 65,40 Z"
+        android:fillColor="#C084FC" />
+
+    <!-- Cuerpo principal del mando retro-moderno (sombra / volumen oscuro) -->
+    <path
+        android:pathData="M33,42 L75,42 C80.5,42 84.5,46.8 84,52.8 L82.2,65.5 C81.6,70.2 77.6,73 73.2,72 C70.4,71.3 68,69.2 66.2,66.2 L64,62.5 L44,62.5 L41.8,66.2 C40,69.2 37.6,71.3 34.8,72 C30.4,73 26.4,70.2 25.8,65.5 L24,52.8 C23.5,46.8 27.5,42 33,42 Z"
+        android:fillColor="#0D1120"
+        android:strokeWidth="2.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="24"
+                android:startY="42"
+                android:endX="84"
+                android:endY="72">
+                <item android:offset="0" android:color="#00E5FF" />
+                <item android:offset="0.5" android:color="#6366F1" />
+                <item android:offset="1" android:color="#C084FC" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Relieve interno sutil -->
+    <path
+        android:pathData="M34,44.5 L74,44.5 C78.2,44.5 81.2,48 80.9,52.5 L79.3,64 C78.9,67 76.2,69.2 73.4,68.6 C71.4,68.2 69.6,66.6 68.1,64.2 L65.4,59.8 L42.6,59.8 L39.9,64.2 C38.4,66.6 36.6,68.2 34.6,68.6 C31.8,69.2 29.1,67 28.7,64 L27.1,52.5 C26.8,48 29.8,44.5 34,44.5 Z"
+        android:fillColor="#161C33" />
+
+    <!-- Cruceta D-Pad iluminada en cian neón -->
+    <path
+        android:pathData="M35.2,47.8 H38.8 V51.4 H42.4 V55 H38.8 V58.6 H35.2 V55 H31.6 V51.4 H35.2 Z"
+        android:fillColor="#00E5FF" />
+
+    <!-- Centro del D-Pad -->
+    <path
+        android:pathData="M37,53.2m-1.5,0a1.5,1.5 0,1 1,3 0a1.5,1.5 0,1 1,-3 0"
+        android:fillColor="#0D1120" />
+
+    <!-- Botones de acción en violeta y cian neón -->
+    <path
+        android:pathData="M71,48.5m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0"
+        android:fillColor="#E879F9" />
+    <path
+        android:pathData="M75.5,53m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0"
+        android:fillColor="#A855F7" />
+    <path
+        android:pathData="M66.5,53m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0"
+        android:fillColor="#22D3EE" />
+    <path
+        android:pathData="M71,57.5m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0"
+        android:fillColor="#C084FC" />
+
+    <!-- Joysticks / Sticks analógicos inferiores -->
+    <path
+        android:pathData="M47,57m-3.4,0a3.4,3.4 0,1 1,6.8 0a3.4,3.4 0,1 1,-6.8 0"
+        android:fillColor="#090D18"
+        android:strokeWidth="1.2"
+        android:strokeColor="#00E5FF" />
+    <path
+        android:pathData="M61,57m-3.4,0a3.4,3.4 0,1 1,6.8 0a3.4,3.4 0,1 1,-6.8 0"
+        android:fillColor="#090D18"
+        android:strokeWidth="1.2"
+        android:strokeColor="#C084FC" />
+
+    <!-- Detalle luminoso central (barra de estado / botón Arcade) -->
+    <path
+        android:pathData="M49.5,48.5 L58.5,48.5 C59.3,48.5 60,49.2 60,50 C60,50.8 59.3,51.5 58.5,51.5 L49.5,51.5 C48.7,51.5 48,50.8 48,50 C48,49.2 48.7,48.5 49.5,48.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="48"
+                android:startY="50"
+                android:endX="60"
+                android:endY="50">
+                <item android:offset="0" android:color="#00E5FF" />
+                <item android:offset="1" android:color="#C084FC" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Chispas geométricas retro arriba del mando -->
+    <path
+        android:pathData="M54,31 L55.2,34.4 L58.6,35.6 L55.2,36.8 L54,40.2 L52.8,36.8 L49.4,35.6 L52.8,34.4 Z"
+        android:fillColor="#00E5FF" />
+</vector>

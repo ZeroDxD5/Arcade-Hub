@@ -7,7 +7,7 @@ import com.arcadehub.app.data.ArcadePreferences
 import com.arcadehub.app.data.GameCategory
 import com.arcadehub.app.data.InstalledAppItem
 import com.arcadehub.app.data.InstalledGamesManager
-import com.arcadehub.app.data.LibraryViewMode
+import com.arcadehub.app.data.LayoutStyle
 import com.arcadehub.app.data.PreferencesRepository
 import com.arcadehub.app.data.ThemeMode
 import com.arcadehub.app.export.PdfCatalogExporter
@@ -59,6 +59,10 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.value = _uiState.value.copy(searchQuery = query)
     }
 
+    fun setFavoritesOnly(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(favoritesOnly = enabled)
+    }
+
     fun toggleFavoritesOnly() {
         _uiState.value = _uiState.value.copy(favoritesOnly = !_uiState.value.favoritesOnly)
     }
@@ -68,11 +72,15 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleFavorite(packageName: String) {
+        _uiState.value = _uiState.value.copy(
+            allApps = _uiState.value.allApps.map { item ->
+                if (item.packageName == packageName) item.copy(isFavorite = !item.isFavorite) else item
+            }
+        )
         viewModelScope.launch { prefsRepo.toggleFavorite(packageName) }
     }
 
     fun setPackageInLibrary(packageName: String, include: Boolean) {
-        // Actualización optimista inmediata para cero lag en el modal "+ Agregar juego"
         _uiState.value = _uiState.value.copy(
             allApps = _uiState.value.allApps.map { item ->
                 if (item.packageName == packageName) item.copy(isInLibrary = include) else item
@@ -85,12 +93,12 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { prefsRepo.setCategory(packageName, category) }
     }
 
-    fun setViewMode(mode: LibraryViewMode) {
-        // Actualización instantánea en memoria antes de persistir en DataStore
+    fun setLayoutStyle(style: LayoutStyle) {
+        // Cambio instantáneo en memoria antes de persistir en DataStore
         _uiState.value = _uiState.value.copy(
-            preferences = _uiState.value.preferences.copy(viewMode = mode)
+            preferences = _uiState.value.preferences.copy(layoutStyle = style)
         )
-        viewModelScope.launch { prefsRepo.setViewMode(mode) }
+        viewModelScope.launch { prefsRepo.setLayoutStyle(style) }
     }
 
     fun cycleThemeMode() {
