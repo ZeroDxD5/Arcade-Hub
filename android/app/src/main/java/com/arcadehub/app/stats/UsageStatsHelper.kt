@@ -45,6 +45,14 @@ object UsageStatsHelper {
         runCatching { context.startActivity(intent) }
     }
 
+    fun openAppInfoSettings(context: Context, packageName: String) {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = android.net.Uri.fromParts("package", packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
     fun queryForegroundMinutes(context: Context): Map<String, Int> {
         if (!hasUsageStatsPermission(context)) return emptyMap()
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager

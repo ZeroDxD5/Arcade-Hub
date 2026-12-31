@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
@@ -31,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,9 +53,8 @@ import kotlin.math.absoluteValue
 
 /**
  * DISEÑO 1: CONSOLA HORIZONTAL (Estilo Nintendo Switch / Steam Deck)
- * - Un único carrusel horizontal gigante de tarjetas cuadradas grandes.
- * - El juego seleccionado se agranda y tiñe todo el fondo con su color dominante.
- * - Soporta long-press contextual, tiempo jugado y modo horizontal automático.
+ * - En vertical: carrusel gigante centrado + título y botón JUGAR.
+ * - En horizontal: pantalla 100% desplazable con cabecera integrada, héroe compacto y cuadrícula de 5 columnas.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -61,12 +62,20 @@ fun SwitchConsoleLayout(
     games: List<InstalledAppItem>,
     isLandscape: Boolean = false,
     focusedIndex: Int = 0,
+    headerContent: (@Composable () -> Unit)? = null,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onLaunch: (InstalledAppItem) -> Unit,
     onLongPress: (InstalledAppItem) -> Unit = {},
     onFocusedIndexChanged: (Int) -> Unit = {}
 ) {
-    if (games.isEmpty()) return
+    if (games.isEmpty()) {
+        if (headerContent != null) {
+            Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                headerContent()
+            }
+        }
+        return
+    }
 
     val haptics = LocalHapticFeedback.current
     val pagerState = rememberPagerState(
@@ -96,113 +105,197 @@ fun SwitchConsoleLayout(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        dominant.copy(alpha = 0.62f),
-                        dominant.copy(alpha = 0.25f),
+                        dominant.copy(alpha = 0.56f),
+                        dominant.copy(alpha = 0.22f),
                         MaterialTheme.colorScheme.background
                     )
                 )
             )
     ) {
         if (isLandscape) {
-            Row(
+            val gridRows = remember(games) { games.chunked(5) }
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(24.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                HorizontalPager(
-                    state = pagerState,
-                    contentPadding = PaddingValues(horizontal = 42.dp),
-                    pageSpacing = 18.dp,
-                    modifier = Modifier
-                        .weight(1.15f)
-                        .fillMaxHeight()
-                ) { page ->
-                    val item = games[page]
-                    val asset = getIconAsset(item)
-                    val accent = asset?.accent ?: Color(0xFF3B82F6)
-                    val pageOffset = (
-                        (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                        ).absoluteValue
-                    val scale = lerp(0.76f, 1.0f, 1f - pageOffset.coerceIn(0f, 1f))
-                    val alpha = lerp(0.55f, 1.0f, 1f - pageOffset.coerceIn(0f, 1f))
+                headerContent?.invoke()
 
-                    Box(
+                // Hero horizontal compacto (carrusel + info + JUGAR)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(236.dp)
+                        .padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    HorizontalPager(
+                        state = pagerState,
+                        contentPadding = PaddingValues(horizontal = 46.dp),
+                        pageSpacing = 16.dp,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                this.alpha = alpha
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ConsolePosterCard(
-                            item = item,
-                            asset = asset,
-                            accent = accent,
-                            isFocused = pageOffset < 0.25f,
-                            hasCustomCover = !item.customCoverPath.isNullOrBlank(),
-                            onClick = { onLaunch(item) },
-                            onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onLongPress(item)
-                            },
+                            .weight(1.1f)
+                            .height(224.dp)
+                    ) { page ->
+                        val item = games[page]
+                        val asset = getIconAsset(item)
+                        val accent = asset?.accent ?: Color(0xFF3B82F6)
+                        val pageOffset = (
+                            (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                            ).absoluteValue
+                        val scale = lerp(0.76f, 1.0f, 1f - pageOffset.coerceIn(0f, 1f))
+                        val alpha = lerp(0.55f, 1.0f, 1f - pageOffset.coerceIn(0f, 1f))
+
+                        Box(
                             modifier = Modifier
-                                .fillMaxHeight(0.88f)
-                                .aspectRatio(1f)
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    this.alpha = alpha
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ConsolePosterCard(
+                                item = item,
+                                asset = asset,
+                                accent = accent,
+                                isFocused = pageOffset < 0.25f,
+                                hasCustomCover = !item.customCoverPath.isNullOrBlank(),
+                                onClick = { onLaunch(item) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPress(item)
+                                },
+                                modifier = Modifier
+                                    .size(198.dp)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(0.9f),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        Text(
+                            text = activeGame.label,
+                            fontSize = 26.sp,
+                            lineHeight = 30.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = activeGame.formattedPlayStats(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = { onLaunch(activeGame) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = dominant,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "JUGAR",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 2.sp
+                            )
+                        }
                     }
                 }
 
+                // Cuadrícula rápida de 5 columnas aprovechando todo el ancho horizontal
+                Text(
+                    text = "Biblioteca completa (${games.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                )
+
                 Column(
                     modifier = Modifier
-                        .weight(0.85f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.Start
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = activeGame.label,
-                        fontSize = 30.sp,
-                        lineHeight = 34.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = activeGame.formattedPlayStats(),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Button(
-                        onClick = { onLaunch(activeGame) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(58.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = dominant,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "JUGAR",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 2.sp
-                        )
+                    gridRows.forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { item ->
+                                val asset = getIconAsset(item)
+                                val accent = asset?.accent ?: Color(0xFF3B82F6)
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(0.9f)
+                                        .combinedClickable(
+                                            onClick = { onLaunch(item) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onLongPress(item)
+                                            }
+                                        ),
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+                                    color = accent.copy(alpha = 0.16f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        AppIconImage(
+                                            label = item.label,
+                                            iconAsset = asset,
+                                            fallbackFontSize = 18.sp,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = item.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(5 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }

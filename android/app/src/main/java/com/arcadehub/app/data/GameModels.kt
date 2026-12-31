@@ -57,6 +57,18 @@ enum class LayoutStyle(val label: String, val subtitle: String) {
     }
 }
 
+enum class SortOrder(val label: String) {
+    RECENT("Recientes"),
+    MOST_PLAYED("Más jugados (horas)"),
+    ALPHABETICAL("Alfabético (A-Z)"),
+    FAVORITES_FIRST("Favoritos primero");
+
+    companion object {
+        fun fromStored(value: String?): SortOrder =
+            entries.firstOrNull { it.name == value } ?: FAVORITES_FIRST
+    }
+}
+
 enum class ThemeMode {
     SYSTEM,
     DARK,
@@ -74,6 +86,7 @@ data class InstalledAppItem(
     val isInLibrary: Boolean = false,
     val category: GameCategory = GameCategory.OTRO,
     val folders: Set<String> = emptySet(),
+    val notes: String = "",
     val performanceProfile: PerformanceProfile = PerformanceProfile.BALANCED,
     val launchCount: Int = 0,
     val totalMinutesPlayed: Int = 0,
@@ -94,12 +107,15 @@ data class ArcadePreferences(
     val customFolders: Set<String> = emptySet(),
     val gameFolders: Map<String, Set<String>> = emptyMap(),
     val customCoverPaths: Map<String, String> = emptyMap(),
+    val gameNotes: Map<String, String> = emptyMap(),
     val customCategories: Map<String, GameCategory> = emptyMap(),
     val gameProfiles: Map<String, PerformanceProfile> = emptyMap(),
     val defaultProfile: PerformanceProfile = PerformanceProfile.BALANCED,
+    val autoBoostOnLaunch: Boolean = false,
     val gameTurboEnabled: Boolean = false,
     val soundEffectsEnabled: Boolean = true,
     val landscapeLocked: Boolean = false,
+    val sortOrder: SortOrder = SortOrder.FAVORITES_FIRST,
     val launchCounts: Map<String, Int> = emptyMap(),
     val playMinutes: Map<String, Int> = emptyMap(),
     val lastLaunched: Map<String, Long> = emptyMap(),

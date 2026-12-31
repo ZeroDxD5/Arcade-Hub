@@ -12,6 +12,7 @@ import com.arcadehub.app.data.InstalledGamesManager
 import com.arcadehub.app.data.LayoutStyle
 import com.arcadehub.app.data.PerformanceProfile
 import com.arcadehub.app.data.PreferencesRepository
+import com.arcadehub.app.data.SortOrder
 import com.arcadehub.app.data.ThemeMode
 import com.arcadehub.app.export.PdfCatalogExporter
 import com.arcadehub.app.export.WhatsAppShareHelper
@@ -36,6 +37,8 @@ data class ArcadeUiState(
     val preferences: ArcadePreferences = ArcadePreferences(),
     val telemetry: DeviceTelemetrySnapshot = DeviceTelemetrySnapshot(),
     val isBoostingRam: Boolean = false,
+    val optimizingGameLabel: String? = null,
+    val optimizingProfileLabel: String? = null,
     val searchQuery: String = "",
     val favoritesOnly: Boolean = false,
     val selectedFolder: String = "Todos",
@@ -164,6 +167,44 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
         )
         ConsoleAudioHelper.playSelect(_uiState.value.preferences.soundEffectsEnabled)
         viewModelScope.launch { prefsRepo.setLandscapeLocked(next) }
+    }
+
+    fun setAutoBoostOnLaunch(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(autoBoostOnLaunch = enabled),
+            statusMessage = if (enabled) {
+                "Auto-Boost al abrir juego activado."
+            } else {
+                "Auto-Boost al abrir juego desactivado."
+            }
+        )
+        ConsoleAudioHelper.playSelect(_uiState.value.preferences.soundEffectsEnabled)
+        viewModelScope.launch { prefsRepo.setAutoBoostOnLaunch(enabled) }
+    }
+
+    fun setSortOrder(order: SortOrder) {
+        ConsoleAudioHelper.playNavigate(_uiState.value.preferences.soundEffectsEnabled)
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(sortOrder = order)
+        )
+        viewModelScope.launch { prefsRepo.setSortOrder(order) }
+    }
+
+    fun setGameNote(packageName: String, note: String) {
+        val cleaned = note.trim()
+        val updatedNotes = if (cleaned.isEmpty()) {
+            _uiState.value.preferences.gameNotes - packageName
+        } else {
+            _uiState.value.preferences.gameNotes + (packageName to cleaned)
+        }
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(gameNotes = updatedNotes),
+            allApps = _uiState.value.allApps.map { item ->
+                if (item.packageName == packageName) item.copy(notes = cleaned) else item
+            },
+            statusMessage = if (cleaned.isEmpty()) "Notas eliminadas." else "Notas guardadas localmente."
+        )
+        viewModelScope.launch { prefsRepo.setGameNote(packageName, cleaned) }
     }
 
     fun playNavSound() {
@@ -333,6 +374,8 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
         val target = _uiState.value.allApps.firstOrNull { it.packageName == packageName }
         val profile = target?.performanceProfile ?: _uiState.value.preferences.defaultProfile
         val turboEnabled = _uiState.value.preferences.gameTurboEnabled
+        val autoBoost = _uiState.value.preferences.autoBoostOnLaunch
+        val shouldOptimize = autoBoost || profile == PerformanceProfile.TURBO
 
         ConsoleAudioHelper.playLaunch(_uiState.value.preferences.soundEffectsEnabled)
 
@@ -343,13 +386,19 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                 PerformanceProfile.TURBO -> 1.0f
             }
 
-            if (profile == PerformanceProfile.TURBO) {
-                withContext(Dispatchers.IO) {
+            if (shouldOptimize) {
+                _uiState.value = _uiState.value.copy(
+                    optimizingGameLabel = target?.label ?: "Juego",
+                    optimizingProfileLabel = profile.label
+                )
+                val boostResult = withContext(Dispatchers.IO) {
                     DeviceTelemetry.boostRam(app, excludePackage = packageName)
                 }
-                if (DeviceTelemetry.hasDndPermission(app)) {
+                _uiState.value = _uiState.value.copy(telemetry = boostResult.snapshotAfter)
+                if (profile == PerformanceProfile.TURBO && DeviceTelemetry.hasDndPermission(app)) {
                     DeviceTelemetry.setDndEnabled(app, true)
                 }
+                delay(650L)
             }
 
             if (brightnessTarget > 0f) {
@@ -364,6 +413,11 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                     initialBrightness = brightnessTarget
                 )
             }
+
+            _uiState.value = _uiState.value.copy(
+                optimizingGameLabel = null,
+                optimizingProfileLabel = null
+            )
 
             val launched = gamesManager.launchApp(packageName)
             if (launched) {
@@ -455,7 +509,7 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
     fun libraryApps(): List<InstalledAppItem> {
         val state = _uiState.value
         val q = state.searchQuery.trim().lowercase()
-        return state.allApps.filter { app ->
+        val filtered = state.allApps.filter { app ->
             if (!app.isInLibrary) return@filter false
             if (state.favoritesOnly && !app.isFavorite) return@filter false
             if (state.selectedCategory != null && app.category != state.selectedCategory) return@filter false
@@ -463,6 +517,19 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                 return@filter false
             }
             true
+        }
+        return when (state.preferences.sortOrder) {
+            SortOrder.RECENT -> filtered.sortedByDescending { it.lastLaunchedMillis ?: 0L }
+            SortOrder.MOST_PLAYED -> filtered.sortedWith(
+                compareByDescending<InstalledAppItem> { it.totalMinutesPlayed }
+                    .thenByDescending { it.launchCount }
+            )
+            SortOrder.ALPHABETICAL -> filtered.sortedBy { it.label.lowercase() }
+            SortOrder.FAVORITES_FIRST -> filtered.sortedWith(
+                compareByDescending<InstalledAppItem> { it.isFavorite }
+                    .thenByDescending { it.launchCount }
+                    .thenBy { it.label.lowercase() }
+            )
         }
     }
 }

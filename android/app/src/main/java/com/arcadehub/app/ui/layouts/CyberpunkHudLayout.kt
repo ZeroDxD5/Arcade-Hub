@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,7 +54,7 @@ import com.arcadehub.app.data.InstalledAppItem
 /**
  * DISEÑO 2: MODO TERMINAL / CYBERPUNK HUD (Estilo Hacker / Retro Futurista)
  * - Fondo negro puro (#000000), cuadrícula sutil, bordes angulares cortados y tipografía monoespaciada.
- * - Soporta long-press contextual, estadísticas reales y división izquierda/derecha en Landscape.
+ * - En horizontal: un único LazyColumn fluido con cabecera integrada, visor superior y cuadrícula táctica de 4 columnas.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -62,12 +62,20 @@ fun CyberpunkHudLayout(
     games: List<InstalledAppItem>,
     isLandscape: Boolean = false,
     focusedIndex: Int = 0,
+    headerContent: (@Composable () -> Unit)? = null,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onLaunch: (InstalledAppItem) -> Unit,
     onLongPress: (InstalledAppItem) -> Unit = {},
     onFocusedIndexChanged: (Int) -> Unit = {}
 ) {
-    if (games.isEmpty()) return
+    if (games.isEmpty()) {
+        if (headerContent != null) {
+            LazyColumn(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                item { headerContent() }
+            }
+        }
+        return
+    }
 
     val haptics = LocalHapticFeedback.current
     var selectedPkg by remember(games) {
@@ -111,70 +119,111 @@ fun CyberpunkHudLayout(
         }
 
         if (isLandscape) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            val chunkedGames = remember(games) { games.chunked(4) }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 24.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CyberTableHeader(hudCyan, cutSmall)
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(bottom = 12.dp)
-                    ) {
-                        itemsIndexed(games, key = { _, item -> item.packageName }) { index, item ->
-                            CyberGameRow(
-                                index = index,
-                                item = item,
-                                isSelected = item.packageName == activeGame.packageName,
-                                hudCyan = hudCyan,
-                                hudViolet = hudViolet,
-                                hudGreen = hudGreen,
-                                cutSmall = cutSmall,
-                                onClick = {
-                                    if (item.packageName == activeGame.packageName) {
-                                        onLaunch(item)
-                                    } else {
-                                        selectedPkg = item.packageName
-                                        onFocusedIndexChanged(index)
-                                    }
-                                },
-                                onLongClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLongPress(item)
-                                }
-                            )
-                        }
+                if (headerContent != null) {
+                    item(key = "cyber_header") {
+                        headerContent()
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CyberVisorPanel(
-                        activeGame = activeGame,
-                        activeAsset = activeAsset,
-                        hudCyan = hudCyan,
-                        hudViolet = hudViolet,
-                        hudGreen = hudGreen,
-                        cutShape = cutShape,
-                        cutSmall = cutSmall,
-                        onLaunch = { onLaunch(activeGame) },
-                        onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onLongPress(activeGame)
+                item(key = "cyber_visor") {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
+                        CyberVisorPanel(
+                            activeGame = activeGame,
+                            activeAsset = activeAsset,
+                            hudCyan = hudCyan,
+                            hudViolet = hudViolet,
+                            hudGreen = hudGreen,
+                            cutShape = cutShape,
+                            cutSmall = cutSmall,
+                            onLaunch = { onLaunch(activeGame) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPress(activeGame)
+                            }
+                        )
+                    }
+                }
+
+                item(key = "cyber_table_header") {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                        CyberTableHeader(hudCyan, cutSmall, title = "MÓDULOS::GRID_4X (${games.size})")
+                    }
+                }
+
+                items(chunkedGames) { rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowItems.forEach { item ->
+                            val isSelected = item.packageName == activeGame.packageName
+                            val borderColor = if (isSelected) hudGreen else hudCyan.copy(alpha = 0.3f)
+                            val bgColor = if (isSelected) Color(0xFF082018) else Color(0xFF04080C)
+                            val asset = getIconAsset(item)
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(cutSmall)
+                                    .background(bgColor)
+                                    .border(BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor), cutSmall)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelected) {
+                                                onLaunch(item)
+                                            } else {
+                                                selectedPkg = item.packageName
+                                                onFocusedIndexChanged(games.indexOf(item).coerceAtLeast(0))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onLongPress(item)
+                                        }
+                                    )
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AppIconImage(
+                                    label = item.label,
+                                    iconAsset = asset,
+                                    fallbackFontSize = 12.sp,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(cutSmall)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.label.uppercase(),
+                                        color = if (isSelected) hudGreen else Color(0xFFE2E8F0),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "[${item.launchCount.toString().padStart(2, '0')}]",
+                                        color = if (isSelected) hudCyan else hudGreen.copy(alpha = 0.78f),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
-                    )
+                        repeat(4 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         } else {
@@ -199,7 +248,7 @@ fun CyberpunkHudLayout(
                     }
                 )
 
-                CyberTableHeader(hudCyan, cutSmall)
+                CyberTableHeader(hudCyan, cutSmall, title = "ID  PAQUETE / MÓDULO")
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
@@ -285,7 +334,7 @@ private fun CyberVisorPanel(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(
-                    modifier = Modifier.size(86.dp),
+                    modifier = Modifier.size(80.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -310,7 +359,7 @@ private fun CyberVisorPanel(
                         fallbackFontSize = 20.sp,
                         fallbackColor = Color(0xFF101824),
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(50.dp)
                             .clip(cutSmall)
                     )
                 }
@@ -342,7 +391,7 @@ private fun CyberVisorPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Button(
                         onClick = onLaunch,
                         shape = cutSmall,
@@ -350,10 +399,10 @@ private fun CyberVisorPanel(
                             containerColor = hudCyan,
                             contentColor = Color.Black
                         ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp)
+                            .height(38.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
@@ -376,7 +425,7 @@ private fun CyberVisorPanel(
 }
 
 @Composable
-private fun CyberTableHeader(hudCyan: Color, cutSmall: Shape) {
+private fun CyberTableHeader(hudCyan: Color, cutSmall: Shape, title: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -386,7 +435,7 @@ private fun CyberTableHeader(hudCyan: Color, cutSmall: Shape) {
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = "ID  PAQUETE / MÓDULO",
+            text = title,
             color = hudCyan,
             fontFamily = FontFamily.Monospace,
             fontSize = 10.sp,

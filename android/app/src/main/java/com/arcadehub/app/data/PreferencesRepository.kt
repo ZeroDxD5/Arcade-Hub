@@ -22,12 +22,15 @@ class PreferencesRepository(private val context: Context) {
         val CUSTOM_FOLDERS = stringSetPreferencesKey("custom_folders")
         val GAME_FOLDERS_JSON = stringPreferencesKey("game_folders_json")
         val CUSTOM_COVERS_JSON = stringPreferencesKey("custom_covers_json")
+        val GAME_NOTES_JSON = stringPreferencesKey("game_notes_json")
         val CATEGORIES_JSON = stringPreferencesKey("categories_json")
         val GAME_PROFILES_JSON = stringPreferencesKey("game_profiles_json")
         val DEFAULT_PROFILE = stringPreferencesKey("default_profile")
+        val AUTO_BOOST_ON_LAUNCH = booleanPreferencesKey("auto_boost_on_launch")
         val GAME_TURBO_ENABLED = booleanPreferencesKey("game_turbo_enabled")
         val SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
         val LANDSCAPE_LOCKED = booleanPreferencesKey("landscape_locked")
+        val SORT_ORDER = stringPreferencesKey("sort_order")
         val LAUNCH_COUNTS_JSON = stringPreferencesKey("launch_counts_json")
         val PLAY_MINUTES_JSON = stringPreferencesKey("play_minutes_json")
         val LAST_LAUNCHED_JSON = stringPreferencesKey("last_launched_json")
@@ -43,14 +46,17 @@ class PreferencesRepository(private val context: Context) {
             customFolders = prefs[Keys.CUSTOM_FOLDERS] ?: emptySet(),
             gameFolders = decodeStringSetMap(prefs[Keys.GAME_FOLDERS_JSON]),
             customCoverPaths = decodeStringMap(prefs[Keys.CUSTOM_COVERS_JSON]),
+            gameNotes = decodeStringMap(prefs[Keys.GAME_NOTES_JSON]),
             customCategories = decodeStringMap(prefs[Keys.CATEGORIES_JSON])
                 .mapValues { GameCategory.fromStored(it.value) },
             gameProfiles = decodeStringMap(prefs[Keys.GAME_PROFILES_JSON])
                 .mapValues { PerformanceProfile.fromStored(it.value) },
             defaultProfile = PerformanceProfile.fromStored(prefs[Keys.DEFAULT_PROFILE]),
+            autoBoostOnLaunch = prefs[Keys.AUTO_BOOST_ON_LAUNCH] ?: false,
             gameTurboEnabled = prefs[Keys.GAME_TURBO_ENABLED] ?: false,
             soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS_ENABLED] ?: true,
             landscapeLocked = prefs[Keys.LANDSCAPE_LOCKED] ?: false,
+            sortOrder = SortOrder.fromStored(prefs[Keys.SORT_ORDER]),
             launchCounts = decodeIntMap(prefs[Keys.LAUNCH_COUNTS_JSON]),
             playMinutes = decodeIntMap(prefs[Keys.PLAY_MINUTES_JSON]),
             lastLaunched = decodeLongMap(prefs[Keys.LAST_LAUNCHED_JSON]),
@@ -148,6 +154,31 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setSoundEffectsEnabled(enabled: Boolean) {
         context.arcadeDataStore.edit { prefs ->
             prefs[Keys.SOUND_EFFECTS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setGameNote(packageName: String, note: String) {
+        context.arcadeDataStore.edit { prefs ->
+            val map = decodeStringMap(prefs[Keys.GAME_NOTES_JSON]).toMutableMap()
+            val cleaned = note.trim()
+            if (cleaned.isEmpty()) {
+                map.remove(packageName)
+            } else {
+                map[packageName] = cleaned
+            }
+            prefs[Keys.GAME_NOTES_JSON] = encodeMap(map)
+        }
+    }
+
+    suspend fun setAutoBoostOnLaunch(enabled: Boolean) {
+        context.arcadeDataStore.edit { prefs ->
+            prefs[Keys.AUTO_BOOST_ON_LAUNCH] = enabled
+        }
+    }
+
+    suspend fun setSortOrder(order: SortOrder) {
+        context.arcadeDataStore.edit { prefs ->
+            prefs[Keys.SORT_ORDER] = order.name
         }
     }
 

@@ -37,6 +37,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -694,7 +695,7 @@ class GameTurboOverlayService : Service() {
         root.addView(brightnessSeek)
         root.addView(spacer(dp(8)))
 
-        // Fila inferior: Bloqueo táctil + Cerrar
+        // Fila inferior: Pantalla Apagada / Bolsillo + Cerrar
         val footerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -702,7 +703,7 @@ class GameTurboOverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        val lockBtn = makeHudButton("Bloqueo táctil", "#1E293B", Color.WHITE) {
+        val lockBtn = makeHudButton("Pantalla Apagada", "#1E293B", Color.WHITE) {
             hidePanel()
             showTouchLockShield()
         }
@@ -1089,40 +1090,112 @@ class GameTurboOverlayService : Service() {
         activeProjection = null
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun showTouchLockShield() {
         val wm = windowManager ?: return
         if (lockScreenView != null) return
 
+        val trackWidthPx = dp(260)
+        val trackHeightPx = dp(56)
+        val thumbSizePx = dp(48)
+        val paddingPx = dp(4)
+        val maxSlidePx = (trackWidthPx - thumbSizePx - paddingPx * 2).toFloat().coerceAtLeast(1f)
+
         val shield = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#F5000000"))
+            // Negro puro para ahorrar batería en pantallas OLED/AMOLED
+            setBackgroundColor(Color.BLACK)
             addView(
                 TextView(this@GameTurboOverlayService).apply {
-                    text = "Modo Ahorro / Bloqueo táctil activo"
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    text = "MODO BOLSILLO · $activeGameLabel"
+                    setTextColor(Color.parseColor("#6694A3B8"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.MONOSPACE
                     gravity = Gravity.CENTER
                 }
             )
-            addView(spacer(dp(10)))
+            addView(spacer(dp(6)))
             addView(
                 TextView(this@GameTurboOverlayService).apply {
-                    text = "Tocá dos veces para desbloquear"
-                    setTextColor(Color.parseColor("#00E5FF"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    typeface = Typeface.MONOSPACE
-                    background = roundedBg("#2600E5FF", dp(18))
-                    setPadding(dp(18), dp(10), dp(18), dp(10))
+                    text = "El juego sigue activo en segundo plano"
+                    setTextColor(Color.parseColor("#4D64748B"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    gravity = Gravity.CENTER
                 }
             )
-            setOnClickListener {
-                val now = System.currentTimeMillis()
-                if (now - lastUnlockTapMillis < 450L) {
-                    hideTouchLockShield()
+            addView(spacer(dp(26)))
+
+            val track = FrameLayout(this@GameTurboOverlayService).apply {
+                layoutParams = LinearLayout.LayoutParams(trackWidthPx, trackHeightPx)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = (trackHeightPx / 2f)
+                    setColor(Color.parseColor("#141922"))
+                    setStroke(dp(1), Color.parseColor("#4400E5FF"))
                 }
-                lastUnlockTapMillis = now
             }
+
+            val hintText = TextView(this@GameTurboOverlayService).apply {
+                text = "Deslizá para desbloquear ››"
+                setTextColor(Color.parseColor("#8000E5FF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.MONOSPACE
+                gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginStart = dp(46)
+                    marginEnd = dp(12)
+                }
+            }
+            track.addView(hintText)
+
+            val thumb = TextView(this@GameTurboOverlayService).apply {
+                text = "🔒"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#3300E5FF"))
+                    setStroke(dp(1), Color.parseColor("#CC00E5FF"))
+                }
+                layoutParams = FrameLayout.LayoutParams(thumbSizePx, thumbSizePx, Gravity.CENTER_VERTICAL or Gravity.START).apply {
+                    marginStart = paddingPx
+                }
+            }
+            track.addView(thumb)
+
+            var startRawX = 0f
+            thumb.setOnTouchListener { view, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startRawX = event.rawX - view.translationX
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val nextX = (event.rawX - startRawX).coerceIn(0f, maxSlidePx)
+                        view.translationX = nextX
+                        val ratio = nextX / maxSlidePx
+                        hintText.alpha = (1f - ratio * 1.15f).coerceIn(0f, 1f)
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val ratio = view.translationX / maxSlidePx
+                        if (ratio >= 0.78f) {
+                            hideTouchLockShield()
+                        } else {
+                            view.animate().translationX(0f).setDuration(180L).start()
+                            hintText.animate().alpha(1f).setDuration(180L).start()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            addView(track)
         }
 
         val params = WindowManager.LayoutParams(
@@ -1130,6 +1203,7 @@ class GameTurboOverlayService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_FULLSCREEN or
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             PixelFormat.TRANSLUCENT
         ).apply {

@@ -3,6 +3,14 @@ package com.arcadehub.app.ui
 import android.content.res.Configuration
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,19 +40,23 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.ScreenLockLandscape
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
@@ -54,6 +66,8 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -67,6 +81,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -82,6 +97,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -92,6 +108,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -106,6 +123,7 @@ import com.arcadehub.app.data.DEFAULT_CONSOLE_FOLDERS
 import com.arcadehub.app.data.InstalledAppItem
 import com.arcadehub.app.data.LayoutStyle
 import com.arcadehub.app.data.PerformanceProfile
+import com.arcadehub.app.data.SortOrder
 import com.arcadehub.app.data.ThemeMode
 import com.arcadehub.app.stats.UsageStatsHelper
 import com.arcadehub.app.ui.components.GamingTelemetryBar
@@ -129,6 +147,7 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val snackbarHostState = remember { SnackbarHostState() }
     val rootFocusRequester = remember { FocusRequester() }
+    val topBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
     // Estado inmediato en memoria para cambio instantáneo entre los 4 diseños sin lag
     var instantLayoutStyle by remember { mutableStateOf(state.preferences.layoutStyle) }
@@ -151,7 +170,9 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var contextMenuPackage by remember { mutableStateOf<String?>(null) }
+    var notesTargetPackage by remember { mutableStateOf<String?>(null) }
     var coverTargetPackage by remember { mutableStateOf<String?>(null) }
     var focusedGameIndex by remember { mutableIntStateOf(0) }
 
@@ -167,7 +188,7 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
 
     val availableUpdate = state.updateCheckResult as? UpdateCheckResult.Available
 
-    // Caché en memoria de íconos/carátulas + color dominante (clave incluye ruta de carátula)
+    // Caché en memoria de íconos/carátulas + color dominante
     val iconCache = remember { mutableMapOf<String, CachedIconAsset>() }
     fun getCachedIcon(item: InstalledAppItem): CachedIconAsset? {
         val cacheKey = "${item.packageName}|${item.customCoverPath.orEmpty()}"
@@ -190,10 +211,11 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         state.searchQuery,
         state.favoritesOnly,
         state.selectedFolder,
-        state.selectedCategory
+        state.selectedCategory,
+        state.preferences.sortOrder
     ) {
         val q = state.searchQuery.trim().lowercase()
-        libraryGames.filter { app ->
+        val matched = libraryGames.filter { app ->
             if (state.favoritesOnly && !app.isFavorite) return@filter false
             if (state.selectedFolder != "Todos" && state.selectedFolder !in app.folders) {
                 return@filter false
@@ -204,6 +226,19 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 !app.packageName.lowercase().contains(q)
             ) return@filter false
             true
+        }
+        when (state.preferences.sortOrder) {
+            SortOrder.RECENT -> matched.sortedByDescending { it.lastLaunchedMillis ?: 0L }
+            SortOrder.MOST_PLAYED -> matched.sortedWith(
+                compareByDescending<InstalledAppItem> { it.totalMinutesPlayed }
+                    .thenByDescending { it.launchCount }
+            )
+            SortOrder.ALPHABETICAL -> matched.sortedBy { it.label.lowercase() }
+            SortOrder.FAVORITES_FIRST -> matched.sortedWith(
+                compareByDescending<InstalledAppItem> { it.isFavorite }
+                    .thenByDescending { it.launchCount }
+                    .thenBy { it.label.lowercase() }
+            )
         }
     }
 
@@ -235,105 +270,12 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     val topBarContentColor = if (isCyber) Color(0xFF00F0FF) else MaterialTheme.colorScheme.onBackground
 
     val anyDialogOpen = showStylePicker || showAddGameDialog || showProfilesDialog ||
-        showSettingsDialog || showNewFolderDialog || showUpdateDialog || contextMenuPackage != null
+        showSettingsDialog || showNewFolderDialog || showUpdateDialog ||
+        contextMenuPackage != null || notesTargetPackage != null
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .focusRequester(rootFocusRequester)
-            .focusable()
-            .onPreviewKeyEvent { event ->
-                if (anyDialogOpen || event.type != KeyEventType.KeyDown || filteredGames.isEmpty()) {
-                    return@onPreviewKeyEvent false
-                }
-                when (event.key) {
-                    Key.DirectionRight, Key.DirectionDown -> {
-                        focusedGameIndex = (focusedGameIndex + 1).coerceAtMost(filteredGames.lastIndex)
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.playNavSound()
-                        true
-                    }
-                    Key.DirectionLeft, Key.DirectionUp -> {
-                        focusedGameIndex = (focusedGameIndex - 1).coerceAtLeast(0)
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.playNavSound()
-                        true
-                    }
-                    Key.ButtonA, Key.Enter, Key.DirectionCenter -> {
-                        val selected = filteredGames.getOrNull(focusedGameIndex) ?: return@onPreviewKeyEvent false
-                        viewModel.launchApp(selected.packageName)
-                        true
-                    }
-                    Key.ButtonB -> {
-                        if (state.favoritesOnly) {
-                            viewModel.setFavoritesOnly(false)
-                            true
-                        } else if (state.selectedFolder != "Todos") {
-                            viewModel.selectFolder("Todos")
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    else -> false
-                }
-            },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = if (isCyber) Color.Black else MaterialTheme.colorScheme.background,
-        topBar = {
-            // Cabecera limpia: solo título "Arcade Hub" + Actualizaciones + Diseño + Tema + Recargar (sin subtítulo ni PDF)
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = topBarContainerColor,
-                    titleContentColor = topBarContentColor,
-                    actionIconContentColor = topBarContentColor
-                ),
-                title = {
-                    Text(
-                        text = if (isCyber) "ARCADE HUB" else "Arcade Hub",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = if (isCyber) FontFamily.Monospace else FontFamily.Default
-                    )
-                },
-                actions = {
-                    IconButton(onClick = {
-                        showUpdateDialog = true
-                        viewModel.checkForUpdates(silent = false)
-                    }) {
-                        Icon(
-                            imageVector = Icons.Default.SystemUpdate,
-                            contentDescription = "Buscar actualizaciones",
-                            tint = if (availableUpdate != null) Color(0xFF00E5FF) else topBarContentColor
-                        )
-                    }
-                    IconButton(onClick = { showStylePicker = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Palette,
-                            contentDescription = "Cambiar diseño"
-                        )
-                    }
-                    IconButton(onClick = { viewModel.cycleThemeMode() }) {
-                        Icon(
-                            imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = "Cambiar tema"
-                        )
-                    }
-                    IconButton(onClick = { viewModel.reloadInstalledApps() }) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Recargar"
-                        )
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+    // Bloque unificado de controles (en Landscape vive DENTRO del contenedor desplazable)
+    val headerChrome: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             if (availableUpdate != null && !state.updateBannerDismissed) {
                 UpdateAvailableBanner(
                     tagName = availableUpdate.release.tagName,
@@ -352,20 +294,21 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 )
             }
 
-            // Barra de telemetría en vivo estilo Samsung Gaming Hub con alerta de temperatura
             GamingTelemetryBar(
                 snapshot = state.telemetry,
                 activeProfile = state.preferences.defaultProfile,
+                autoBoostEnabled = state.preferences.autoBoostOnLaunch,
                 gameTurboEnabled = state.preferences.gameTurboEnabled,
                 isBoosting = state.isBoostingRam,
                 isCyberStyle = isCyber,
                 onBoostRam = viewModel::boostRamNow,
                 onSelectProfile = viewModel::setDefaultProfile,
+                onToggleAutoBoost = viewModel::setAutoBoostOnLaunch,
                 onOpenGameProfiles = { showProfilesDialog = true },
                 onToggleGameTurbo = viewModel::setGameTurboEnabled
             )
 
-            // Controles rápidos de consola (Favoritos, Sonido, Rotación horizontal, Ajustes, + Agregar juego)
+            // Controles rápidos de consola (Favoritos, Ordenamiento, Sonido, Rotación horizontal, Ajustes, + Agregar juego)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -401,6 +344,40 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                                 )
                             }
                         )
+                    }
+
+                    // Botón rápido de Ordenamiento inteligente
+                    Box {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Sort,
+                                contentDescription = "Ordenar biblioteca",
+                                tint = if (isCyber) Color(0xFF00F0FF) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }
+                        ) {
+                            SortOrder.entries.forEach { order ->
+                                val selected = state.preferences.sortOrder == order
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = order.label,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        viewModel.setSortOrder(order)
+                                        showSortMenu = false
+                                    }
+                                )
+                            }
+                        }
                     }
 
                     IconButton(onClick = viewModel::toggleSoundEffects) {
@@ -512,62 +489,196 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                     )
                 }
             }
+        }
+    }
 
-            // Contenido principal según el diseño seleccionado
-            if (filteredGames.isEmpty() && instantLayoutStyle != LayoutStyle.PHYSICAL_SHELF) {
-                EmptyLibraryState(
-                    onAddGame = { showAddGameDialog = true },
-                    isCyber = isCyber
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (isLandscape) {
+                        Modifier.nestedScroll(topBarScrollBehavior.nestedScrollConnection)
+                    } else {
+                        Modifier
+                    }
                 )
-            } else {
-                when (instantLayoutStyle) {
-                    LayoutStyle.SWITCH_CONSOLE -> {
-                        SwitchConsoleLayout(
-                            games = filteredGames,
-                            isLandscape = isLandscape,
-                            focusedIndex = focusedGameIndex,
-                            getIconAsset = ::getCachedIcon,
-                            onLaunch = { viewModel.launchApp(it.packageName) },
-                            onLongPress = { contextMenuPackage = it.packageName },
-                            onFocusedIndexChanged = { focusedGameIndex = it }
-                        )
+                .focusRequester(rootFocusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (anyDialogOpen || event.type != KeyEventType.KeyDown || filteredGames.isEmpty()) {
+                        return@onPreviewKeyEvent false
                     }
-                    LayoutStyle.CYBERPUNK_HUD -> {
-                        CyberpunkHudLayout(
-                            games = filteredGames,
-                            isLandscape = isLandscape,
-                            focusedIndex = focusedGameIndex,
-                            getIconAsset = ::getCachedIcon,
-                            onLaunch = { viewModel.launchApp(it.packageName) },
-                            onLongPress = { contextMenuPackage = it.packageName },
-                            onFocusedIndexChanged = { focusedGameIndex = it }
-                        )
+                    when (event.key) {
+                        Key.DirectionRight, Key.DirectionDown -> {
+                            focusedGameIndex = (focusedGameIndex + 1).coerceAtMost(filteredGames.lastIndex)
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.playNavSound()
+                            true
+                        }
+                        Key.DirectionLeft, Key.DirectionUp -> {
+                            focusedGameIndex = (focusedGameIndex - 1).coerceAtLeast(0)
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.playNavSound()
+                            true
+                        }
+                        Key.ButtonA, Key.Enter, Key.DirectionCenter -> {
+                            val selected = filteredGames.getOrNull(focusedGameIndex) ?: return@onPreviewKeyEvent false
+                            viewModel.launchApp(selected.packageName)
+                            true
+                        }
+                        Key.ButtonB -> {
+                            if (state.favoritesOnly) {
+                                viewModel.setFavoritesOnly(false)
+                                true
+                            } else if (state.selectedFolder != "Todos") {
+                                viewModel.selectFolder("Todos")
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
                     }
-                    LayoutStyle.BENTO_DASHBOARD -> {
-                        BentoDashboardLayout(
-                            games = filteredGames,
-                            isLandscape = isLandscape,
-                            getIconAsset = ::getCachedIcon,
-                            onLaunch = { viewModel.launchApp(it.packageName) },
-                            onLongPress = { contextMenuPackage = it.packageName }
+                },
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            containerColor = if (isCyber) Color.Black else MaterialTheme.colorScheme.background,
+            topBar = {
+                // Cabecera limpia: solo título "Arcade Hub" + Actualizaciones + Diseño + Tema + Recargar (se oculta al deslizar en horizontal)
+                TopAppBar(
+                    scrollBehavior = if (isLandscape) topBarScrollBehavior else null,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = topBarContainerColor,
+                        scrolledContainerColor = topBarContainerColor,
+                        titleContentColor = topBarContentColor,
+                        actionIconContentColor = topBarContentColor
+                    ),
+                    title = {
+                        Text(
+                            text = if (isCyber) "ARCADE HUB" else "Arcade Hub",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = if (isCyber) FontFamily.Monospace else FontFamily.Default
                         )
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            showUpdateDialog = true
+                            viewModel.checkForUpdates(silent = false)
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = "Buscar actualizaciones",
+                                tint = if (availableUpdate != null) Color(0xFF00E5FF) else topBarContentColor
+                            )
+                        }
+                        IconButton(onClick = { showStylePicker = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = "Cambiar diseño"
+                            )
+                        }
+                        IconButton(onClick = { viewModel.cycleThemeMode() }) {
+                            Icon(
+                                imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = "Cambiar tema"
+                            )
+                        }
+                        IconButton(onClick = { viewModel.reloadInstalledApps() }) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Recargar"
+                            )
+                        }
                     }
-                    LayoutStyle.PHYSICAL_SHELF -> {
-                        PhysicalShelfLayout(
-                            games = filteredGames,
-                            favoritesOnly = state.favoritesOnly,
-                            isDark = isDark,
-                            isLandscape = isLandscape,
-                            getIconAsset = ::getCachedIcon,
-                            onLaunch = { viewModel.launchApp(it.packageName) },
-                            onLongPress = { contextMenuPackage = it.packageName },
-                            onSelectAll = { viewModel.setFavoritesOnly(false) },
-                            onSelectFavorites = { viewModel.setFavoritesOnly(true) },
-                            onAddGame = { showAddGameDialog = true }
-                        )
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                // En vertical mantenemos los controles fijos arriba; en horizontal se integran dentro del scroll
+                if (!isLandscape) {
+                    headerChrome()
+                }
+
+                if (filteredGames.isEmpty() && instantLayoutStyle != LayoutStyle.PHYSICAL_SHELF) {
+                    if (isLandscape) {
+                        headerChrome()
+                    }
+                    EmptyLibraryState(
+                        onAddGame = { showAddGameDialog = true },
+                        isCyber = isCyber
+                    )
+                } else {
+                    val embeddedHeader: (@Composable () -> Unit)? = if (isLandscape) headerChrome else null
+                    when (instantLayoutStyle) {
+                        LayoutStyle.SWITCH_CONSOLE -> {
+                            SwitchConsoleLayout(
+                                games = filteredGames,
+                                isLandscape = isLandscape,
+                                focusedIndex = focusedGameIndex,
+                                headerContent = embeddedHeader,
+                                getIconAsset = ::getCachedIcon,
+                                onLaunch = { viewModel.launchApp(it.packageName) },
+                                onLongPress = { contextMenuPackage = it.packageName },
+                                onFocusedIndexChanged = { focusedGameIndex = it }
+                            )
+                        }
+                        LayoutStyle.CYBERPUNK_HUD -> {
+                            CyberpunkHudLayout(
+                                games = filteredGames,
+                                isLandscape = isLandscape,
+                                focusedIndex = focusedGameIndex,
+                                headerContent = embeddedHeader,
+                                getIconAsset = ::getCachedIcon,
+                                onLaunch = { viewModel.launchApp(it.packageName) },
+                                onLongPress = { contextMenuPackage = it.packageName },
+                                onFocusedIndexChanged = { focusedGameIndex = it }
+                            )
+                        }
+                        LayoutStyle.BENTO_DASHBOARD -> {
+                            BentoDashboardLayout(
+                                games = filteredGames,
+                                isLandscape = isLandscape,
+                                headerContent = embeddedHeader,
+                                getIconAsset = ::getCachedIcon,
+                                onLaunch = { viewModel.launchApp(it.packageName) },
+                                onLongPress = { contextMenuPackage = it.packageName }
+                            )
+                        }
+                        LayoutStyle.PHYSICAL_SHELF -> {
+                            PhysicalShelfLayout(
+                                games = filteredGames,
+                                favoritesOnly = state.favoritesOnly,
+                                isDark = isDark,
+                                isLandscape = isLandscape,
+                                headerContent = embeddedHeader,
+                                getIconAsset = ::getCachedIcon,
+                                onLaunch = { viewModel.launchApp(it.packageName) },
+                                onLongPress = { contextMenuPackage = it.packageName },
+                                onSelectAll = { viewModel.setFavoritesOnly(false) },
+                                onSelectFavorites = { viewModel.setFavoritesOnly(true) },
+                                onAddGame = { showAddGameDialog = true }
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        // HUD animado de "Optimizando..." cuando se activa Auto-Boost o Modo Turbo al lanzar
+        AnimatedVisibility(
+            visible = state.optimizingGameLabel != null,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(200))
+        ) {
+            OptimizingLaunchHud(
+                gameLabel = state.optimizingGameLabel.orEmpty(),
+                profileLabel = state.optimizingProfileLabel.orEmpty()
+            )
         }
     }
 
@@ -617,6 +728,8 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         }
         QuickSettingsDialog(
             hasUsageStatsPermission = hasUsageStats,
+            autoBoostEnabled = state.preferences.autoBoostOnLaunch,
+            onToggleAutoBoost = viewModel::setAutoBoostOnLaunch,
             onSetAsHomeLauncher = { UsageStatsHelper.openHomeLauncherSettings(context) },
             onOpenUsageStatsPermission = { UsageStatsHelper.openUsageStatsSettings(context) },
             onOpenGameProfiles = {
@@ -643,6 +756,13 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
             onRestoreIcon = {
                 viewModel.clearCustomCover(contextGame.packageName)
             },
+            onOpenNotes = {
+                notesTargetPackage = contextGame.packageName
+                contextMenuPackage = null
+            },
+            onOpenAppInfo = {
+                UsageStatsHelper.openAppInfoSettings(context, contextGame.packageName)
+            },
             onToggleFavorite = {
                 viewModel.toggleFavorite(contextGame.packageName)
             },
@@ -660,6 +780,21 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         )
     }
 
+    val notesGame = notesTargetPackage?.let { pkg ->
+        state.allApps.firstOrNull { it.packageName == pkg }
+    }
+    if (notesGame != null) {
+        GameNotesDialog(
+            gameLabel = notesGame.label,
+            initialNote = notesGame.notes,
+            onSave = { updated ->
+                viewModel.setGameNote(notesGame.packageName, updated)
+                notesTargetPackage = null
+            },
+            onDismiss = { notesTargetPackage = null }
+        )
+    }
+
     if (showUpdateDialog) {
         UpdateDialog(
             isChecking = state.isCheckingUpdate,
@@ -670,6 +805,136 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
             onDismiss = { showUpdateDialog = false }
         )
     }
+}
+
+@Composable
+private fun OptimizingLaunchHud(
+    gameLabel: String,
+    profileLabel: String
+) {
+    val transition = rememberInfiniteTransition(label = "optPulse")
+    val pulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(420),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseScale"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(enabled = false) {},
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF0A1222),
+            border = BorderStroke(1.5.dp, Color(0xFF00E5FF)),
+            shadowElevation = 18.dp,
+            modifier = Modifier.padding(horizontal = 36.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.RocketLaunch,
+                    contentDescription = null,
+                    tint = Color(0xFF00E5FF),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .scale(pulse)
+                )
+                Text(
+                    text = "Optimizando...",
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 18.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    text = "$gameLabel · Perfil $profileLabel",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .width(180.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = Color(0xFF00E5FF),
+                    trackColor = Color(0xFF1E293B)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameNotesDialog(
+    gameLabel: String,
+    initialNote: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember(initialNote) { mutableStateOf(initialNote) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = "Notas / Trucos",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = gameLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 220.dp),
+                    placeholder = {
+                        Text("Ej: Resolución 2x en ARMSX2, combo especial, contraseña o ajuste recomendado...")
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Text(
+                    text = "Se guarda 100% local en este dispositivo.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(text) }) {
+                Text("Guardar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
 }
 
 @Composable
@@ -708,6 +973,8 @@ private fun CreateFolderDialog(
 @Composable
 private fun QuickSettingsDialog(
     hasUsageStatsPermission: Boolean,
+    autoBoostEnabled: Boolean,
+    onToggleAutoBoost: (Boolean) -> Unit,
     onSetAsHomeLauncher: () -> Unit,
     onOpenUsageStatsPermission: () -> Unit,
     onOpenGameProfiles: () -> Unit,
@@ -718,6 +985,42 @@ private fun QuickSettingsDialog(
         title = { Text("Ajustes de consola", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Default.RocketLaunch,
+                                contentDescription = null,
+                                tint = if (autoBoostEnabled) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Column {
+                                Text("Auto-Boost al abrir juego", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(
+                                    "Libera RAM y aplica perfil automáticamente.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = autoBoostEnabled,
+                            onCheckedChange = onToggleAutoBoost
+                        )
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -802,6 +1105,8 @@ private fun GameContextMenuDialog(
     iconAsset: CachedIconAsset?,
     onChangeCover: () -> Unit,
     onRestoreIcon: () -> Unit,
+    onOpenNotes: () -> Unit,
+    onOpenAppInfo: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleFolder: (String) -> Unit,
     onSetProfile: (PerformanceProfile) -> Unit,
@@ -843,7 +1148,7 @@ private fun GameContextMenuDialog(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp),
+                    .heightIn(max = 390.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
@@ -872,6 +1177,56 @@ private fun GameContextMenuDialog(
                                 contentDescription = "Favorito",
                                 tint = if (game.isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Notas / Trucos + Info de la app (Android Settings)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenNotes,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Notas / Trucos", fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenAppInfo,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Info de la app", fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                }
+
+                if (game.notes.isNotBlank()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenNotes)
+                        ) {
+                            Text(
+                                text = game.notes,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(10.dp)
                             )
                         }
                     }

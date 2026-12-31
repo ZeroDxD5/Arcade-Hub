@@ -48,11 +48,13 @@ import java.util.Locale
 fun GamingTelemetryBar(
     snapshot: DeviceTelemetrySnapshot,
     activeProfile: PerformanceProfile,
+    autoBoostEnabled: Boolean,
     gameTurboEnabled: Boolean,
     isBoosting: Boolean,
     isCyberStyle: Boolean,
     onBoostRam: () -> Unit,
     onSelectProfile: (PerformanceProfile) -> Unit,
+    onToggleAutoBoost: (Boolean) -> Unit,
     onOpenGameProfiles: () -> Unit,
     onToggleGameTurbo: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -92,8 +94,8 @@ fun GamingTelemetryBar(
         )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Fila 1: Telemetría en vivo + botón Liberar RAM
             Row(
@@ -160,7 +162,7 @@ fun GamingTelemetryBar(
                 }
             }
 
-            // Fila 2: Selector de Perfiles de Rendimiento + Interruptor Game Turbo Flotante
+            // Fila 2: Perfiles de Rendimiento + Auto-Boost al abrir + Interruptor Game Turbo Flotante
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -192,7 +194,39 @@ fun GamingTelemetryBar(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 fontFamily = mono,
                                 color = if (selected) pillColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    // Toggle rápido "Auto-Boost" al lanzar cualquier juego
+                    val autoColor = Color(0xFF00E5FF)
+                    Surface(
+                        shape = RoundedCornerShape(if (isCyberStyle) 4.dp else 8.dp),
+                        color = if (autoBoostEnabled) autoColor.copy(alpha = 0.22f) else Color.Transparent,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (autoBoostEnabled) autoColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier.clickable { onToggleAutoBoost(!autoBoostEnabled) }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RocketLaunch,
+                                contentDescription = "Auto-Boost al abrir juego",
+                                tint = if (autoBoostEnabled) autoColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Auto",
+                                fontSize = 10.sp,
+                                fontWeight = if (autoBoostEnabled) FontWeight.Bold else FontWeight.Medium,
+                                fontFamily = mono,
+                                color = if (autoBoostEnabled) autoColor else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -208,7 +242,7 @@ fun GamingTelemetryBar(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .padding(5.dp)
-                                .size(14.dp)
+                                .size(13.dp)
                         )
                     }
                 }
@@ -221,11 +255,11 @@ fun GamingTelemetryBar(
                         fontFamily = mono,
                         color = if (gameTurboEnabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Switch(
                         checked = gameTurboEnabled,
                         onCheckedChange = onToggleGameTurbo,
-                        modifier = Modifier.scale(0.75f)
+                        modifier = Modifier.scale(0.72f)
                     )
                 }
             }

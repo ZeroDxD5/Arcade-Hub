@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,19 +46,26 @@ import com.arcadehub.app.data.InstalledAppItem
 
 /**
  * DISEÑO 3: PANEL BENTO / DASHBOARD ASIMÉTRICO (Estilo Xbox / Steam Big Picture)
- * - Tarjeta gigante para "Último juego jugado", dos tarjetas "Más jugados" y fila inferior deslizable.
- * - Soporta long-press contextual, estadísticas de horas/inicios y adaptación landscape.
+ * - En horizontal: incluye headerContent dentro del scroll vertical y muestra la colección en 4 columnas.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BentoDashboardLayout(
     games: List<InstalledAppItem>,
     isLandscape: Boolean = false,
+    headerContent: (@Composable () -> Unit)? = null,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onLaunch: (InstalledAppItem) -> Unit,
     onLongPress: (InstalledAppItem) -> Unit = {}
 ) {
-    if (games.isEmpty()) return
+    if (games.isEmpty()) {
+        if (headerContent != null) {
+            Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                headerContent()
+            }
+        }
+        return
+    }
 
     val haptics = LocalHapticFeedback.current
     val lastPlayed = games.maxByOrNull { it.lastLaunchedMillis ?: 0L } ?: games.first()
@@ -70,25 +78,30 @@ fun BentoDashboardLayout(
         mostPlayed.forEach { add(it.packageName) }
     }
     val collection = games.filterNot { it.packageName in usedPackages }
+    val rowItems = if (collection.isNotEmpty()) collection else games
+    val landscapeRows = remember(rowItems) { rowItems.chunked(4) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        headerContent?.invoke()
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isLandscape) 216.dp else 280.dp),
+                .padding(horizontal = 16.dp)
+                .height(if (isLandscape) 204.dp else 280.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             val lastAsset = getIconAsset(lastPlayed)
             val lastAccent = lastAsset?.accent ?: MaterialTheme.colorScheme.primary
             Surface(
                 modifier = Modifier
-                    .weight(if (isLandscape) 1.5f else 1.32f)
+                    .weight(if (isLandscape) 1.55f else 1.32f)
                     .fillMaxHeight()
                     .combinedClickable(
                         onClick = { onLaunch(lastPlayed) },
@@ -131,7 +144,7 @@ fun BentoDashboardLayout(
                         iconAsset = lastAsset,
                         fallbackFontSize = 36.sp,
                         modifier = Modifier
-                            .size(if (isLandscape) 78.dp else 92.dp)
+                            .size(if (isLandscape) 72.dp else 92.dp)
                             .align(Alignment.Center)
                             .clip(RoundedCornerShape(22.dp))
                     )
@@ -224,7 +237,7 @@ fun BentoDashboardLayout(
                                     iconAsset = asset,
                                     fallbackFontSize = 18.sp,
                                     modifier = Modifier
-                                        .size(if (isLandscape) 36.dp else 44.dp)
+                                        .size(if (isLandscape) 34.dp else 44.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                 )
                                 Text(
@@ -248,7 +261,10 @@ fun BentoDashboardLayout(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -260,91 +276,130 @@ fun BentoDashboardLayout(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${if (collection.isNotEmpty()) collection.size else games.size} juegos",
+                    text = "${rowItems.size} juegos",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            val rowItems = if (collection.isNotEmpty()) collection else games
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(end = 8.dp)
-            ) {
-                items(rowItems, key = { it.packageName }) { item ->
-                    val asset = getIconAsset(item)
-                    val accent = asset?.accent ?: MaterialTheme.colorScheme.primary
-                    Surface(
-                        modifier = Modifier
-                            .width(204.dp)
-                            .height(144.dp)
-                            .combinedClickable(
-                                onClick = { onLaunch(item) },
-                                onLongClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLongPress(item)
-                                }
-                            ),
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
-                        shadowElevation = 3.dp
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            accent.copy(alpha = 0.36f),
-                                            MaterialTheme.colorScheme.surface
-                                        )
-                                    )
-                                )
-                                .padding(12.dp)
+            if (isLandscape) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    landscapeRows.forEach { itemsInRow ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (item.isFavorite) {
-                                Icon(
-                                    imageVector = Icons.Default.Favorite,
-                                    contentDescription = "Favorito",
-                                    tint = Color(0xFFF59E0B),
+                            itemsInRow.forEach { item ->
+                                BentoSmallCard(
+                                    item = item,
+                                    asset = getIconAsset(item),
+                                    onLaunch = { onLaunch(item) },
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onLongPress(item)
+                                    },
                                     modifier = Modifier
-                                        .size(16.dp)
-                                        .align(Alignment.TopEnd)
+                                        .weight(1f)
+                                        .height(132.dp)
                                 )
                             }
-                            Column(
-                                modifier = Modifier.align(Alignment.BottomStart),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                AppIconImage(
-                                    label = item.label,
-                                    iconAsset = asset,
-                                    fallbackFontSize = 18.sp,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                )
-                                Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = item.formattedPlayStats(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            repeat(4 - itemsInRow.size) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
                 }
+            } else {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(end = 8.dp)
+                ) {
+                    items(rowItems, key = { it.packageName }) { item ->
+                        BentoSmallCard(
+                            item = item,
+                            asset = getIconAsset(item),
+                            onLaunch = { onLaunch(item) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPress(item)
+                            },
+                            modifier = Modifier
+                                .width(204.dp)
+                                .height(144.dp)
+                        )
+                    }
+                }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(12.dp))
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BentoSmallCard(
+    item: InstalledAppItem,
+    asset: CachedIconAsset?,
+    onLaunch: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = asset?.accent ?: MaterialTheme.colorScheme.primary
+    Surface(
+        modifier = modifier.combinedClickable(onClick = onLaunch, onLongClick = onLongClick),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
+        shadowElevation = 3.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.36f),
+                            MaterialTheme.colorScheme.surface
+                        )
+                    )
+                )
+                .padding(12.dp)
+        ) {
+            if (item.isFavorite) {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = "Favorito",
+                    tint = Color(0xFFF59E0B),
+                    modifier = Modifier
+                        .size(16.dp)
+                        .align(Alignment.TopEnd)
+                )
+            }
+            Column(
+                modifier = Modifier.align(Alignment.BottomStart),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AppIconImage(
+                    label = item.label,
+                    iconAsset = asset,
+                    fallbackFontSize = 18.sp,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+                Text(
+                    text = item.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = item.formattedPlayStats(),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }

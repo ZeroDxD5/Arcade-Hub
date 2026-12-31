@@ -61,6 +61,7 @@ fun PhysicalShelfLayout(
     favoritesOnly: Boolean,
     isDark: Boolean,
     isLandscape: Boolean = false,
+    headerContent: (@Composable () -> Unit)? = null,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onLaunch: (InstalledAppItem) -> Unit,
     onLongPress: (InstalledAppItem) -> Unit = {},
@@ -83,8 +84,15 @@ fun PhysicalShelfLayout(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 18.dp, bottom = 104.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)
         ) {
+            if (headerContent != null) {
+                item(key = "shelf_header") {
+                    headerContent()
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+
             items(rows) { shelfItems ->
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(

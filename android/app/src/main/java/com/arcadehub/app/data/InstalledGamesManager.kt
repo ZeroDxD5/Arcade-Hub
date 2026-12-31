@@ -72,6 +72,7 @@ class InstalledGamesManager(private val context: Context) {
                         isInLibrary = isInLibrary,
                         category = category,
                         folders = assignedFolders,
+                        notes = prefs.gameNotes[packageName].orEmpty(),
                         performanceProfile = prefs.gameProfiles[packageName] ?: prefs.defaultProfile,
                         launchCount = prefs.launchCounts[packageName] ?: 0,
                         totalMinutesPlayed = mergedMinutes,
@@ -103,14 +104,14 @@ class InstalledGamesManager(private val context: Context) {
             return true
         }
         val pkg = info.packageName.lowercase()
-        val keywords = listOf("game", "games", "gaming", "arcade", "play.", "chess", "racing", "soccer", "craft", "ppsspp", "retroarch", "aether", "dolphin", "citra", "drastic")
+        val keywords = listOf("game", "games", "gaming", "arcade", "play.", "chess", "racing", "soccer", "craft", "ppsspp", "retroarch", "aether", "armsx2", "nethersx2", "dolphin", "citra", "drastic")
         return keywords.any { pkg.contains(it) }
     }
 
     private fun inferCategory(label: String, packageName: String): GameCategory {
         val haystack = "$label $packageName".lowercase()
         return when {
-            listOf("ppsspp", "retroarch", "dolphin", "citra", "aether", "drastic", "duckstation", "emulator", "emu").any { haystack.contains(it) } -> GameCategory.EMULADORES
+            listOf("ppsspp", "retroarch", "dolphin", "citra", "aether", "armsx2", "nethersx2", "drastic", "duckstation", "emulator", "emu").any { haystack.contains(it) } -> GameCategory.EMULADORES
             listOf("race", "racing", "drift", "asphalt", "kart").any { haystack.contains(it) } -> GameCategory.CARRERAS
             listOf("fc", "fifa", "football", "soccer", "nba", "sport").any { haystack.contains(it) } -> GameCategory.DEPORTES
             listOf("chess", "tactic", "clash", "strategy", "civilization").any { haystack.contains(it) } -> GameCategory.ESTRATEGIA
