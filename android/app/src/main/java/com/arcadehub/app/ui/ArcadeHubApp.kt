@@ -41,6 +41,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -72,6 +74,7 @@ import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -130,6 +133,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arcadehub.app.BuildConfig
 import com.arcadehub.app.data.DEFAULT_CONSOLE_FOLDERS
+import com.arcadehub.app.data.GameOrientation
+import com.arcadehub.app.data.GameProgressStatus
 import com.arcadehub.app.data.InstalledAppItem
 import com.arcadehub.app.data.LayoutStyle
 import com.arcadehub.app.data.PerformanceProfile
@@ -137,12 +142,16 @@ import com.arcadehub.app.data.SortOrder
 import com.arcadehub.app.data.ThemeMode
 import com.arcadehub.app.data.WallpaperMode
 import com.arcadehub.app.stats.UsageStatsHelper
+import com.arcadehub.app.turbo.DeviceTelemetry
 import com.arcadehub.app.ui.components.AmbilightBorderOverlay
 import com.arcadehub.app.ui.components.ConsoleBackdrop
 import com.arcadehub.app.ui.components.CoverSearchDialog
+import com.arcadehub.app.ui.components.GameRouletteDialog
 import com.arcadehub.app.ui.components.GamepadTesterOverlay
 import com.arcadehub.app.ui.components.GamingTelemetryBar
+import com.arcadehub.app.ui.components.StorageMonitorDialog
 import com.arcadehub.app.ui.components.extractGameAmbientColors
+import com.arcadehub.app.ui.components.progressStatusColor
 import com.arcadehub.app.ui.layouts.AppIconImage
 import com.arcadehub.app.ui.layouts.BentoDashboardLayout
 import com.arcadehub.app.ui.layouts.CachedIconAsset
@@ -171,11 +180,16 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         instantLayoutStyle = state.preferences.layoutStyle
     }
 
-    // Actualización de telemetría real en vivo cada 2 segundos
+    // Actualización de telemetría real en vivo cada 2 segundos y ping cada 4 segundos
     LaunchedEffect(Unit) {
         runCatching { rootFocusRequester.requestFocus() }
+        var tick = 0
         while (true) {
             viewModel.refreshTelemetry()
+            if (tick % 2 == 0) {
+                viewModel.refreshPing()
+            }
+            tick++
             delay(2000L)
         }
     }
@@ -187,6 +201,8 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showVisualSettingsDialog by remember { mutableStateOf(false) }
     var showGamepadTester by remember { mutableStateOf(false) }
+    var showRouletteDialog by remember { mutableStateOf(false) }
+    var showStorageDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -240,6 +256,7 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         state.favoritesOnly,
         state.selectedFolder,
         state.selectedCategory,
+        state.selectedProgressFilter,
         state.preferences.sortOrder
     ) {
         val q = state.searchQuery.trim().lowercase()
@@ -249,6 +266,9 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 return@filter false
             }
             if (state.selectedCategory != null && app.category != state.selectedCategory) return@filter false
+            if (state.selectedProgressFilter != null && app.progressStatus != state.selectedProgressFilter) {
+                return@filter false
+            }
             if (q.isNotEmpty() &&
                 !app.label.lowercase().contains(q) &&
                 !app.packageName.lowercase().contains(q)
@@ -307,6 +327,7 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
 
     val anyDialogOpen = showStylePicker || showAddGameDialog || showAddRomDialog || showProfilesDialog ||
         showSettingsDialog || showVisualSettingsDialog || showGamepadTester ||
+        showRouletteDialog || showStorageDialog ||
         showNewFolderDialog || showUpdateDialog ||
         contextMenuPackage != null || notesTargetPackage != null || coverSearchTargetPackage != null
 
@@ -342,6 +363,10 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 onSelectProfile = viewModel::setDefaultProfile,
                 onToggleAutoBoost = viewModel::setAutoBoostOnLaunch,
                 onOpenGameProfiles = { showProfilesDialog = true },
+                onOpenStorage = {
+                    viewModel.loadStorageUsage()
+                    showStorageDialog = true
+                },
                 onToggleGameTurbo = viewModel::setGameTurboEnabled
             )
 
@@ -415,6 +440,15 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                                 )
                             }
                         }
+                    }
+
+                    // Botón rápido de Ruleta / Dado "¿Qué juego hoy?"
+                    IconButton(onClick = { showRouletteDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Casino,
+                            contentDescription = "¿Qué juego hoy?",
+                            tint = if (isCyber) Color(0xFF00F0FF) else MaterialTheme.colorScheme.primary
+                        )
                     }
 
                     IconButton(onClick = viewModel::toggleSoundEffects) {
@@ -524,6 +558,40 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                             .size(18.dp)
                     )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                // Filtro rápido por estado de progreso
+                listOf(
+                    GameProgressStatus.PLAYING,
+                    GameProgressStatus.BACKLOG,
+                    GameProgressStatus.COMPLETED,
+                    GameProgressStatus.PAUSED
+                ).forEach { status ->
+                    val selected = state.selectedProgressFilter == status
+                    val statusColor = progressStatusColor(status)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) statusColor.copy(alpha = 0.25f) else Color.Transparent,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) statusColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier.clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.selectProgressFilter(if (selected) null else status)
+                        }
+                    ) {
+                        Text(
+                            text = status.shortLabel,
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontFamily = if (isCyber) FontFamily.Monospace else FontFamily.Default,
+                            color = if (selected) statusColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }
@@ -814,12 +882,21 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         val hasUsageStats = remember(showSettingsDialog) {
             UsageStatsHelper.hasUsageStatsPermission(context)
         }
+        val canWriteSettings = remember(showSettingsDialog) {
+            DeviceTelemetry.canWriteSettings(context)
+        }
         QuickSettingsDialog(
             hasUsageStatsPermission = hasUsageStats,
+            hasWriteSettingsPermission = canWriteSettings,
             autoBoostEnabled = state.preferences.autoBoostOnLaunch,
+            keepScreenOn = state.preferences.keepScreenOn,
+            breakReminderMinutes = state.preferences.breakReminderMinutes,
             wallpaperLabel = state.preferences.wallpaperMode.label,
             ambilightEnabled = state.preferences.ambilightEnabled,
             onToggleAutoBoost = viewModel::setAutoBoostOnLaunch,
+            onToggleKeepScreenOn = viewModel::setKeepScreenOn,
+            onSelectBreakReminder = viewModel::setBreakReminderMinutes,
+            onOpenWriteSettingsPermission = { DeviceTelemetry.openWriteSettingsPermission(context) },
             onOpenVisualSettings = {
                 showSettingsDialog = false
                 showVisualSettingsDialog = true
@@ -835,6 +912,33 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 showProfilesDialog = true
             },
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showRouletteDialog) {
+        GameRouletteDialog(
+            games = libraryGames,
+            getIconAsset = ::getCachedIcon,
+            onLaunch = { chosen ->
+                showRouletteDialog = false
+                viewModel.launchApp(chosen.packageName)
+            },
+            onDismiss = { showRouletteDialog = false }
+        )
+    }
+
+    if (showStorageDialog) {
+        val hasUsageStats = remember(showStorageDialog) {
+            UsageStatsHelper.hasUsageStatsPermission(context)
+        }
+        StorageMonitorDialog(
+            freeStorageGb = state.telemetry.freeStorageGb,
+            entries = state.storageEntries,
+            isLoading = state.isLoadingStorage,
+            hasUsageStatsPermission = hasUsageStats,
+            onRequestUsageStats = { UsageStatsHelper.openUsageStatsSettings(context) },
+            onOpenAppSettings = { pkg -> UsageStatsHelper.openAppInfoSettings(context, pkg) },
+            onDismiss = { showStorageDialog = false }
         )
     }
 
@@ -890,6 +994,12 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
             },
             onSetProfile = { profile ->
                 viewModel.setGameProfile(contextGame.packageName, profile)
+            },
+            onSetProgress = { status ->
+                viewModel.setGameProgress(contextGame.packageName, status)
+            },
+            onSetOrientation = { orientation ->
+                viewModel.setGameOrientation(contextGame.packageName, orientation)
             },
             onRemoveFromLibrary = {
                 if (contextGame.isRomShortcut) {
@@ -1110,10 +1220,16 @@ private fun CreateFolderDialog(
 @Composable
 private fun QuickSettingsDialog(
     hasUsageStatsPermission: Boolean,
+    hasWriteSettingsPermission: Boolean,
     autoBoostEnabled: Boolean,
+    keepScreenOn: Boolean,
+    breakReminderMinutes: Int,
     wallpaperLabel: String,
     ambilightEnabled: Boolean,
     onToggleAutoBoost: (Boolean) -> Unit,
+    onToggleKeepScreenOn: (Boolean) -> Unit,
+    onSelectBreakReminder: (Int) -> Unit,
+    onOpenWriteSettingsPermission: () -> Unit,
     onOpenVisualSettings: () -> Unit,
     onOpenGamepadTester: () -> Unit,
     onSetAsHomeLauncher: () -> Unit,
@@ -1216,6 +1332,123 @@ private fun QuickSettingsDialog(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Default.WbSunny,
+                                contentDescription = null,
+                                tint = if (keepScreenOn) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Column {
+                                Text("Pantalla siempre activa", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(
+                                    "Evita que la pantalla se apague mientras jugás.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = keepScreenOn,
+                            onCheckedChange = onToggleKeepScreenOn
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Recordatorio de descanso (20-20-20)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(0 to "Off", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, label) ->
+                                val selected = breakReminderMinutes == mins
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { onSelectBreakReminder(mins) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) Color(0x3300E5FF) else Color.Transparent,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) Color(0xFF00E5FF) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = label,
+                                        textAlign = TextAlign.Center,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenWriteSettingsPermission)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.BrightnessAuto,
+                            contentDescription = null,
+                            tint = if (hasWriteSettingsPermission) Color(0xFF10B981) else Color(0xFFF59E0B)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (hasWriteSettingsPermission) {
+                                    "Bloqueo de brillo y rotación activo"
+                                } else {
+                                    "Permitir bloqueo de brillo y rotación"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "Fija brillo manual y orientación al abrir un juego.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onSetAsHomeLauncher)
@@ -1303,6 +1536,8 @@ private fun GameContextMenuDialog(
     onToggleFavorite: () -> Unit,
     onToggleFolder: (String) -> Unit,
     onSetProfile: (PerformanceProfile) -> Unit,
+    onSetProgress: (GameProgressStatus) -> Unit,
+    onSetOrientation: (GameOrientation) -> Unit,
     onRemoveFromLibrary: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1482,6 +1717,81 @@ private fun GameContextMenuDialog(
                             ) {
                                 Text(
                                     text = profile.shortLabel,
+                                    textAlign = TextAlign.Center,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Estado de progreso", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GameProgressStatus.entries.forEach { status ->
+                            val selected = game.progressStatus == status
+                            val color = if (status == GameProgressStatus.NONE) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                progressStatusColor(status)
+                            }
+                            Surface(
+                                modifier = Modifier.clickable { onSetProgress(status) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) color.copy(alpha = 0.24f) else Color.Transparent,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) color else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                )
+                            ) {
+                                Text(
+                                    text = status.label,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Orientación preferida", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GameOrientation.entries.forEach { orientation ->
+                            val selected = game.preferredOrientation == orientation
+                            val color = Color(0xFF00E5FF)
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onSetOrientation(orientation) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) color.copy(alpha = 0.22f) else Color.Transparent,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) color else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                )
+                            ) {
+                                Text(
+                                    text = orientation.shortLabel,
                                     textAlign = TextAlign.Center,
                                     fontSize = 11.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

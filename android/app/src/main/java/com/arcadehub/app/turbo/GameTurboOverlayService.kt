@@ -62,6 +62,11 @@ class GameTurboOverlayService : Service() {
         const val EXTRA_GAME_PACKAGE = "extra_game_package"
         const val EXTRA_GAME_LABEL = "extra_game_label"
         const val EXTRA_INITIAL_BRIGHTNESS = "extra_initial_brightness"
+        const val EXTRA_KEEP_SCREEN_ON = "extra_keep_screen_on"
+        const val EXTRA_BREAK_REMINDER_MINUTES = "extra_break_reminder_minutes"
+
+        private const val PREFS_NAME = "arcade_hub_turbo"
+        private const val KEY_BEST_CPS = "best_cps"
 
         private const val ACTION_CAPTURE_SCREENSHOT = "com.arcadehub.app.action.CAPTURE_SCREENSHOT"
         private const val ACTION_START_RECORDING = "com.arcadehub.app.action.START_RECORDING"
@@ -77,13 +82,17 @@ class GameTurboOverlayService : Service() {
             context: Context,
             gamePackage: String,
             gameLabel: String,
-            initialBrightness: Float = -1f
+            initialBrightness: Float = -1f,
+            keepScreenOn: Boolean = false,
+            breakReminderMinutes: Int = 0
         ) {
             if (!Settings.canDrawOverlays(context)) return
             val intent = Intent(context, GameTurboOverlayService::class.java).apply {
                 putExtra(EXTRA_GAME_PACKAGE, gamePackage)
                 putExtra(EXTRA_GAME_LABEL, gameLabel)
                 putExtra(EXTRA_INITIAL_BRIGHTNESS, initialBrightness)
+                putExtra(EXTRA_KEEP_SCREEN_ON, keepScreenOn)
+                putExtra(EXTRA_BREAK_REMINDER_MINUTES, breakReminderMinutes)
             }
             runCatching { context.startService(intent) }
         }
@@ -179,22 +188,44 @@ class GameTurboOverlayService : Service() {
     private var bassBoost: BassBoost? = null
     private var equalizer: Equalizer? = null
 
-    // Historial de los últimos 30 segundos y Filtro Nocturno (luz azul)
+    // Historial de los últimos 30 segundos, Filtro Nocturno, Visión Nocturna, Pantalla Encendida, Ping, CPS y Descanso 20-20-20
     private val fpsHistory = ArrayDeque<Float>()
     private val tempHistory = ArrayDeque<Float>()
     private var maxChartFps: Float = 60f
     private var nightFilterEnabled: Boolean = false
     private var nightFilterIntensity: Float = 0.28f
     private var nightFilterView: View? = null
+    private var nightVisionEnabled: Boolean = false
+    private var nightVisionView: View? = null
+    private var keepScreenOnEnabled: Boolean = false
+    private var breakReminderMinutes: Int = 0
+    private var lastBreakNotifiedBlock: Int = 0
+    private var breakPillView: View? = null
+    private val dismissBreakPillRunnable = Runnable { hideBreakReminderPill() }
+
+    private var lastPingMs: Int? = null
+    private var pingInFlight: Boolean = false
+    private var pingTickCounter: Int = 0
+
+    // Estado del test CPS (5 segundos)
+    private var cpsRunning: Boolean = false
+    private var cpsStartMillis: Long = 0L
+    private var cpsTapCount: Int = 0
+    private var bestCpsRecord: Float = 0f
 
     // Referencias de telemetría del panel
     private var fpsText: TextView? = null
     private var tempText: TextView? = null
     private var tempLabelText: TextView? = null
     private var ramText: TextView? = null
+    private var pingText: TextView? = null
     private var telemetryGraphView: TelemetryGraphView? = null
     private var nightFilterBtn: Button? = null
     private var nightFilterSeek: SeekBar? = null
+    private var nightVisionBtn: Button? = null
+    private var keepScreenOnBtn: Button? = null
+    private var cpsStatusText: TextView? = null
+    private var cpsTapBtn: Button? = null
     private var clockText: TextView? = null
     private var timerText: TextView? = null
     private var boostStatusText: TextView? = null
@@ -241,9 +272,31 @@ class GameTurboOverlayService : Service() {
         }
     }
 
+    private val cpsTickRunnable = object : Runnable {
+        override fun run() {
+            if (!cpsRunning) return
+            val elapsedMs = (System.currentTimeMillis() - cpsStartMillis).coerceAtLeast(1L)
+            if (elapsedMs >= 5000L) {
+                finishCpsTest()
+            } else {
+                val liveCps = cpsTapCount / (elapsedMs / 1000f)
+                val remainingSec = ((5000L - elapsedMs) / 1000f).coerceAtLeast(0f)
+                cpsStatusText?.text = String.format(
+                    Locale.US,
+                    "%.1f CPS · %.1fs · Récord: %.1f",
+                    liveCps,
+                    remainingSec,
+                    bestCpsRecord
+                )
+                mainHandler.postDelayed(this, 150L)
+            }
+        }
+    }
+
     private val sessionAlarmRunnable = object : Runnable {
         override fun run() {
             checkSessionAlarm()
+            checkBreakReminder()
             if (edgeTabView != null || panelView != null) {
                 mainHandler.postDelayed(this, 5000L)
             }
@@ -270,6 +323,8 @@ class GameTurboOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         sessionStartMillis = System.currentTimeMillis()
+        bestCpsRecord = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_BEST_CPS, 0f)
         ensureScreenshotChannel()
     }
 
@@ -315,6 +370,7 @@ class GameTurboOverlayService : Service() {
         if (incomingPkg != null && incomingPkg != activeGamePackage) {
             sessionStartMillis = System.currentTimeMillis()
             alarmTriggered = false
+            lastBreakNotifiedBlock = 0
         }
         activeGamePackage = incomingPkg ?: activeGamePackage
         activeGameLabel = intent?.getStringExtra(EXTRA_GAME_LABEL)?.takeIf { it.isNotBlank() }
@@ -323,11 +379,19 @@ class GameTurboOverlayService : Service() {
         if (requestedBrightness in 0.05f..1f) {
             currentBrightness = requestedBrightness
         }
+        if (intent?.hasExtra(EXTRA_KEEP_SCREEN_ON) == true) {
+            keepScreenOnEnabled = intent.getBooleanExtra(EXTRA_KEEP_SCREEN_ON, false)
+        }
+        if (intent?.hasExtra(EXTRA_BREAK_REMINDER_MINUTES) == true) {
+            breakReminderMinutes = intent.getIntExtra(EXTRA_BREAK_REMINDER_MINUTES, 0).coerceAtLeast(0)
+        }
 
         if (edgeTabView == null) {
             showEdgeTab()
             mainHandler.removeCallbacks(sessionAlarmRunnable)
             mainHandler.postDelayed(sessionAlarmRunnable, 5000L)
+        } else {
+            applyKeepScreenOnFlag()
         }
         return START_STICKY
     }
@@ -365,7 +429,8 @@ class GameTurboOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                (if (keepScreenOnEnabled) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
@@ -488,6 +553,10 @@ class GameTurboOverlayService : Service() {
         val (ramCard, ramTv) = makeMetricView("RAM LIBRE", "--")
         metricsRow.addView(ramCard)
         ramText = ramTv
+
+        val (pingCard, pingTv) = makeMetricView("PING", "--")
+        metricsRow.addView(pingCard)
+        pingText = pingTv
         root.addView(metricsRow)
         root.addView(spacer(dp(6)))
 
@@ -880,6 +949,77 @@ class GameTurboOverlayService : Service() {
         nightFilterSeek = nSeek
         nightBox.addView(nSeek)
         root.addView(nightBox)
+        root.addView(spacer(dp(6)))
+
+        // Fila rápida: Visión Nocturna (alto contraste) + Pantalla siempre activa
+        val extraTogglesRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val nvBtn = makeHudButton(
+            if (nightVisionEnabled) "Visión Noc.: ON" else "Visión Nocturna",
+            if (nightVisionEnabled) "#10B981" else "#1E293B",
+            if (nightVisionEnabled) Color.BLACK else Color.WHITE
+        ) { btn ->
+            nightVisionEnabled = !nightVisionEnabled
+            updateNightVisionOverlay()
+            btn.text = if (nightVisionEnabled) "Visión Noc.: ON" else "Visión Nocturna"
+            btn.background = roundedBg(if (nightVisionEnabled) "#10B981" else "#1E293B", dp(8))
+            btn.setTextColor(if (nightVisionEnabled) Color.BLACK else Color.WHITE)
+        }
+        nightVisionBtn = nvBtn
+        extraTogglesRow.addView(
+            nvBtn,
+            LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(3) }
+        )
+
+        val keepBtn = makeHudButton(
+            if (keepScreenOnEnabled) "Pantalla ON: SÍ" else "Pantalla activa",
+            if (keepScreenOnEnabled) "#0EA5E9" else "#1E293B",
+            if (keepScreenOnEnabled) Color.BLACK else Color.WHITE
+        ) { btn ->
+            keepScreenOnEnabled = !keepScreenOnEnabled
+            applyKeepScreenOnFlag()
+            btn.text = if (keepScreenOnEnabled) "Pantalla ON: SÍ" else "Pantalla activa"
+            btn.background = roundedBg(if (keepScreenOnEnabled) "#0EA5E9" else "#1E293B", dp(8))
+            btn.setTextColor(if (keepScreenOnEnabled) Color.BLACK else Color.WHITE)
+        }
+        keepScreenOnBtn = keepBtn
+        extraTogglesRow.addView(
+            keepBtn,
+            LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginStart = dp(3) }
+        )
+        root.addView(extraTogglesRow)
+        root.addView(spacer(dp(6)))
+
+        // Mini-panel: Test CPS (5 segundos) con récord guardado localmente
+        val cpsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#11192A", dp(10))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        val cpsLabel = TextView(this).apply {
+            text = String.format(Locale.US, "Test CPS (5s) · Récord: %.1f CPS", bestCpsRecord)
+            setTextColor(Color.parseColor("#93C5FD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        cpsStatusText = cpsLabel
+        cpsBox.addView(cpsLabel)
+        cpsBox.addView(spacer(dp(4)))
+        val cpsButton = makeHudButton("Tocá rápido para medir CPS", "#1E3A8A", Color.WHITE) {
+            onCpsTap()
+        }
+        cpsTapBtn = cpsButton
+        cpsBox.addView(
+            cpsButton,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38))
+        )
+        root.addView(cpsBox)
         root.addView(spacer(dp(8)))
 
         // Fila inferior: Pantalla Apagada / Bolsillo + Cerrar
@@ -915,7 +1055,8 @@ class GameTurboOverlayService : Service() {
             dp(304),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                (if (keepScreenOnEnabled) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
@@ -931,6 +1072,7 @@ class GameTurboOverlayService : Service() {
         runCatching { wm.addView(outerCard, params) }
 
         startFpsTracking()
+        pingTickCounter = 0
         refreshPanelTelemetry()
         mainHandler.postDelayed(telemetryRunnable, 1000L)
     }
@@ -938,6 +1080,8 @@ class GameTurboOverlayService : Service() {
     private fun hidePanel() {
         stopFpsTracking()
         mainHandler.removeCallbacks(telemetryRunnable)
+        mainHandler.removeCallbacks(cpsTickRunnable)
+        cpsRunning = false
         panelView?.let { view ->
             runCatching { windowManager?.removeView(view) }
         }
@@ -947,9 +1091,14 @@ class GameTurboOverlayService : Service() {
         tempText = null
         tempLabelText = null
         ramText = null
+        pingText = null
         telemetryGraphView = null
         nightFilterBtn = null
         nightFilterSeek = null
+        nightVisionBtn = null
+        keepScreenOnBtn = null
+        cpsStatusText = null
+        cpsTapBtn = null
         clockText = null
         timerText = null
         boostStatusText = null
@@ -1045,6 +1194,116 @@ class GameTurboOverlayService : Service() {
             ).show()
             timerText?.setTextColor(Color.parseColor("#FACC15"))
         }
+    }
+
+    private fun checkBreakReminder() {
+        if (breakReminderMinutes <= 0) return
+        val elapsedMins = ((System.currentTimeMillis() - sessionStartMillis) / 60_000L).toInt()
+        val block = elapsedMins / breakReminderMinutes
+        if (block >= 1 && block > lastBreakNotifiedBlock) {
+            lastBreakNotifiedBlock = block
+            showBreakReminderPill(elapsedMins)
+        }
+    }
+
+    private fun showBreakReminderPill(elapsedMins: Int) {
+        val wm = windowManager ?: return
+        hideBreakReminderPill()
+        val pill = TextView(this).apply {
+            text = "👀 ${elapsedMins} min · Descanso 20-20-20: mirá lejos 20s o hidratate"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#E60F172A"))
+                setStroke(dp(1), Color.parseColor("#38BDF8"))
+            }
+            setOnClickListener { hideBreakReminderPill() }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(26)
+        }
+        breakPillView = pill
+        runCatching { wm.addView(pill, params) }
+        mainHandler.removeCallbacks(dismissBreakPillRunnable)
+        mainHandler.postDelayed(dismissBreakPillRunnable, 12_000L)
+    }
+
+    private fun hideBreakReminderPill() {
+        mainHandler.removeCallbacks(dismissBreakPillRunnable)
+        breakPillView?.let { view ->
+            runCatching { windowManager?.removeView(view) }
+        }
+        breakPillView = null
+    }
+
+    private fun applyKeepScreenOnFlag() {
+        val wm = windowManager ?: return
+        edgeTabParams?.let { p ->
+            p.flags = if (keepScreenOnEnabled) {
+                p.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            } else {
+                p.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+            }
+            edgeTabView?.let { v -> runCatching { wm.updateViewLayout(v, p) } }
+        }
+        panelParams?.let { p ->
+            p.flags = if (keepScreenOnEnabled) {
+                p.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            } else {
+                p.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+            }
+            panelView?.let { v -> runCatching { wm.updateViewLayout(v, p) } }
+        }
+    }
+
+    private fun onCpsTap() {
+        val now = System.currentTimeMillis()
+        if (!cpsRunning) {
+            cpsRunning = true
+            cpsStartMillis = now
+            cpsTapCount = 1
+            cpsTapBtn?.text = "¡TAP! (1)"
+            cpsTapBtn?.background = roundedBg("#0284C7", dp(8))
+            mainHandler.removeCallbacks(cpsTickRunnable)
+            mainHandler.postDelayed(cpsTickRunnable, 150L)
+        } else {
+            cpsTapCount++
+            cpsTapBtn?.text = "¡TAP! ($cpsTapCount)"
+        }
+    }
+
+    private fun finishCpsTest() {
+        cpsRunning = false
+        mainHandler.removeCallbacks(cpsTickRunnable)
+        val resultCps = cpsTapCount / 5f
+        if (resultCps > bestCpsRecord) {
+            bestCpsRecord = resultCps
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putFloat(KEY_BEST_CPS, bestCpsRecord)
+                .apply()
+        }
+        cpsStatusText?.text = String.format(
+            Locale.US,
+            "Resultado: %.1f CPS · Récord: %.1f",
+            resultCps,
+            bestCpsRecord
+        )
+        cpsTapBtn?.text = "Reintentar Test CPS (5s)"
+        cpsTapBtn?.background = roundedBg("#1E3A8A", dp(8))
     }
 
     private fun launchAdjacentPackage(packageName: String, displayName: String) {
@@ -1793,6 +2052,68 @@ class GameTurboOverlayService : Service() {
             btn.text = if (on) "DND: ON" else "No Molestar"
             btn.background = roundedBg(if (on) "#A855F7" else "#1E2638", dp(10))
         }
+
+        // Actualiza Ping (ms) de forma asíncrona cada 3 segundos
+        updatePingDisplay(lastPingMs)
+        if (!pingInFlight && pingTickCounter % 3 == 0) {
+            pingInFlight = true
+            Thread {
+                val measured = DeviceTelemetry.measurePingMs(this@GameTurboOverlayService)
+                mainHandler.post {
+                    lastPingMs = measured
+                    pingInFlight = false
+                    updatePingDisplay(measured)
+                }
+            }.start()
+        }
+        pingTickCounter++
+    }
+
+    private fun updatePingDisplay(pingMs: Int?) {
+        val tv = pingText ?: return
+        when {
+            pingMs == null -> {
+                tv.text = "-- ms"
+                tv.setTextColor(Color.parseColor("#94A3B8"))
+            }
+            pingMs < 60 -> {
+                tv.text = "${pingMs}ms"
+                tv.setTextColor(Color.parseColor("#10B981"))
+            }
+            pingMs <= 120 -> {
+                tv.text = "${pingMs}ms"
+                tv.setTextColor(Color.parseColor("#F59E0B"))
+            }
+            else -> {
+                tv.text = "${pingMs}ms"
+                tv.setTextColor(Color.parseColor("#EF4444"))
+            }
+        }
+    }
+
+    private fun updateNightVisionOverlay() {
+        val wm = windowManager ?: return
+        if (!nightVisionEnabled) {
+            nightVisionView?.let { view -> runCatching { wm.removeView(view) } }
+            nightVisionView = null
+            return
+        }
+        if (nightVisionView != null) return
+        val overlay = View(this).apply {
+            setBackgroundColor(Color.argb(42, 220, 255, 232))
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        nightVisionView = overlay
+        runCatching { wm.addView(overlay, params) }
     }
 
     private fun updateNightFilterOverlay() {
@@ -1898,11 +2219,17 @@ class GameTurboOverlayService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(sessionAlarmRunnable)
         mainHandler.removeCallbacks(recordingTimerRunnable)
+        mainHandler.removeCallbacks(cpsTickRunnable)
+        hideBreakReminderPill()
         stopScreenRecording(saveClip = false)
         releaseAudioEffects()
         releaseProjection()
         hideTouchLockShield()
         hidePanel()
+        nightVisionView?.let { view ->
+            runCatching { windowManager?.removeView(view) }
+        }
+        nightVisionView = null
         nightFilterView?.let { view ->
             runCatching { windowManager?.removeView(view) }
         }

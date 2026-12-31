@@ -49,7 +49,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arcadehub.app.data.GameProgressStatus
 import com.arcadehub.app.data.InstalledAppItem
+import com.arcadehub.app.ui.components.ProgressStatusBadge
 
 /**
  * DISEÑO 2: MODO TERMINAL / CYBERPUNK HUD (Estilo Hacker / Retro Futurista)
@@ -222,6 +224,10 @@ fun CyberpunkHudLayout(
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold
                                     )
+                                    if (item.progressStatus != GameProgressStatus.NONE) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        ProgressStatusBadge(status = item.progressStatus, compact = true)
+                                    }
                                 }
                             }
                         }
@@ -517,6 +523,11 @@ private fun CyberGameRow(
         }
 
         Spacer(modifier = Modifier.width(8.dp))
+
+        if (item.progressStatus != GameProgressStatus.NONE) {
+            ProgressStatusBadge(status = item.progressStatus, compact = true)
+            Spacer(modifier = Modifier.width(6.dp))
+        }
 
         Text(
             text = "[${item.launchCount.toString().padStart(2, '0')}]",

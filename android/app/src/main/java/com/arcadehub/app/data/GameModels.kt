@@ -33,6 +33,30 @@ enum class PerformanceProfile(val label: String, val shortLabel: String) {
     }
 }
 
+enum class GameProgressStatus(val label: String, val shortLabel: String) {
+    NONE("Sin etiqueta", ""),
+    PLAYING("Jugando", "Jugando"),
+    COMPLETED("Completado 100%", "100%"),
+    BACKLOG("Pendiente", "Pendiente"),
+    PAUSED("Pausado", "Pausado");
+
+    companion object {
+        fun fromStored(value: String?): GameProgressStatus =
+            entries.firstOrNull { it.name == value } ?: NONE
+    }
+}
+
+enum class GameOrientation(val label: String, val shortLabel: String) {
+    AUTO("Automática", "Auto"),
+    LANDSCAPE("Forzar Horizontal", "Horizontal"),
+    PORTRAIT("Forzar Vertical", "Vertical");
+
+    companion object {
+        fun fromStored(value: String?): GameOrientation =
+            entries.firstOrNull { it.name == value } ?: AUTO
+    }
+}
+
 enum class LayoutStyle(val label: String, val subtitle: String) {
     SWITCH_CONSOLE(
         label = "Consola Horizontal",
@@ -111,6 +135,8 @@ data class InstalledAppItem(
     val folders: Set<String> = emptySet(),
     val notes: String = "",
     val performanceProfile: PerformanceProfile = PerformanceProfile.BALANCED,
+    val progressStatus: GameProgressStatus = GameProgressStatus.NONE,
+    val preferredOrientation: GameOrientation = GameOrientation.AUTO,
     val launchCount: Int = 0,
     val totalMinutesPlayed: Int = 0,
     val lastLaunchedMillis: Long? = null
@@ -134,9 +160,14 @@ data class ArcadePreferences(
     val gameNotes: Map<String, String> = emptyMap(),
     val customCategories: Map<String, GameCategory> = emptyMap(),
     val gameProfiles: Map<String, PerformanceProfile> = emptyMap(),
+    val gameProgress: Map<String, GameProgressStatus> = emptyMap(),
+    val gameOrientations: Map<String, GameOrientation> = emptyMap(),
     val defaultProfile: PerformanceProfile = PerformanceProfile.BALANCED,
     val autoBoostOnLaunch: Boolean = false,
     val gameTurboEnabled: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    val breakReminderMinutes: Int = 0,
+    val bestCpsRecord: Float = 0f,
     val soundEffectsEnabled: Boolean = true,
     val landscapeLocked: Boolean = false,
     val sortOrder: SortOrder = SortOrder.FAVORITES_FIRST,

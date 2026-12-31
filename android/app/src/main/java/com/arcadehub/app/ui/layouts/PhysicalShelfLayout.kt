@@ -46,7 +46,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arcadehub.app.data.GameProgressStatus
 import com.arcadehub.app.data.InstalledAppItem
+import com.arcadehub.app.ui.components.ProgressStatusBadge
 
 /**
  * DISEÑO 4: ESTANTERÍA DE CAJAS FÍSICAS (Estilo Colección Retro / Emuladores)
@@ -291,6 +293,16 @@ private fun PhysicalGameBox(
                         fontSize = 7.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (item.progressStatus != GameProgressStatus.NONE) {
+                    ProgressStatusBadge(
+                        status = item.progressStatus,
+                        compact = true,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 5.dp, start = 4.dp)
                     )
                 }
 

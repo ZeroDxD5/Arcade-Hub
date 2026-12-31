@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,9 +28,14 @@ class PreferencesRepository(private val context: Context) {
         val GAME_NOTES_JSON = stringPreferencesKey("game_notes_json")
         val CATEGORIES_JSON = stringPreferencesKey("categories_json")
         val GAME_PROFILES_JSON = stringPreferencesKey("game_profiles_json")
+        val GAME_PROGRESS_JSON = stringPreferencesKey("game_progress_json")
+        val GAME_ORIENTATIONS_JSON = stringPreferencesKey("game_orientations_json")
         val DEFAULT_PROFILE = stringPreferencesKey("default_profile")
         val AUTO_BOOST_ON_LAUNCH = booleanPreferencesKey("auto_boost_on_launch")
         val GAME_TURBO_ENABLED = booleanPreferencesKey("game_turbo_enabled")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val BREAK_REMINDER_MINUTES = intPreferencesKey("break_reminder_minutes")
+        val BEST_CPS_RECORD = floatPreferencesKey("best_cps_record")
         val SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
         val LANDSCAPE_LOCKED = booleanPreferencesKey("landscape_locked")
         val SORT_ORDER = stringPreferencesKey("sort_order")
@@ -59,9 +65,16 @@ class PreferencesRepository(private val context: Context) {
                 .mapValues { GameCategory.fromStored(it.value) },
             gameProfiles = decodeStringMap(prefs[Keys.GAME_PROFILES_JSON])
                 .mapValues { PerformanceProfile.fromStored(it.value) },
+            gameProgress = decodeStringMap(prefs[Keys.GAME_PROGRESS_JSON])
+                .mapValues { GameProgressStatus.fromStored(it.value) },
+            gameOrientations = decodeStringMap(prefs[Keys.GAME_ORIENTATIONS_JSON])
+                .mapValues { GameOrientation.fromStored(it.value) },
             defaultProfile = PerformanceProfile.fromStored(prefs[Keys.DEFAULT_PROFILE]),
             autoBoostOnLaunch = prefs[Keys.AUTO_BOOST_ON_LAUNCH] ?: false,
             gameTurboEnabled = prefs[Keys.GAME_TURBO_ENABLED] ?: false,
+            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false,
+            breakReminderMinutes = prefs[Keys.BREAK_REMINDER_MINUTES] ?: 0,
+            bestCpsRecord = prefs[Keys.BEST_CPS_RECORD] ?: 0f,
             soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS_ENABLED] ?: true,
             landscapeLocked = prefs[Keys.LANDSCAPE_LOCKED] ?: false,
             sortOrder = SortOrder.fromStored(prefs[Keys.SORT_ORDER]),
@@ -152,6 +165,30 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setGameProgress(packageName: String, status: GameProgressStatus) {
+        context.arcadeDataStore.edit { prefs ->
+            val current = decodeStringMap(prefs[Keys.GAME_PROGRESS_JSON]).toMutableMap()
+            if (status == GameProgressStatus.NONE) {
+                current.remove(packageName)
+            } else {
+                current[packageName] = status.name
+            }
+            prefs[Keys.GAME_PROGRESS_JSON] = encodeMap(current)
+        }
+    }
+
+    suspend fun setGameOrientation(packageName: String, orientation: GameOrientation) {
+        context.arcadeDataStore.edit { prefs ->
+            val current = decodeStringMap(prefs[Keys.GAME_ORIENTATIONS_JSON]).toMutableMap()
+            if (orientation == GameOrientation.AUTO) {
+                current.remove(packageName)
+            } else {
+                current[packageName] = orientation.name
+            }
+            prefs[Keys.GAME_ORIENTATIONS_JSON] = encodeMap(current)
+        }
+    }
+
     suspend fun setDefaultProfile(profile: PerformanceProfile) {
         context.arcadeDataStore.edit { prefs ->
             prefs[Keys.DEFAULT_PROFILE] = profile.name
@@ -161,6 +198,27 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setGameTurboEnabled(enabled: Boolean) {
         context.arcadeDataStore.edit { prefs ->
             prefs[Keys.GAME_TURBO_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.arcadeDataStore.edit { prefs ->
+            prefs[Keys.KEEP_SCREEN_ON] = enabled
+        }
+    }
+
+    suspend fun setBreakReminderMinutes(minutes: Int) {
+        context.arcadeDataStore.edit { prefs ->
+            prefs[Keys.BREAK_REMINDER_MINUTES] = minutes.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setBestCpsRecord(cps: Float) {
+        context.arcadeDataStore.edit { prefs ->
+            val current = prefs[Keys.BEST_CPS_RECORD] ?: 0f
+            if (cps > current) {
+                prefs[Keys.BEST_CPS_RECORD] = cps
+            }
         }
     }
 

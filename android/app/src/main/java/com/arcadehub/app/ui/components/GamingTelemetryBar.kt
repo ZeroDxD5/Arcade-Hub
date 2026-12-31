@@ -3,6 +3,7 @@ package com.arcadehub.app.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -21,7 +23,9 @@ import androidx.compose.material.icons.filled.DeviceThermostat
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -56,6 +60,7 @@ fun GamingTelemetryBar(
     onSelectProfile: (PerformanceProfile) -> Unit,
     onToggleAutoBoost: (Boolean) -> Unit,
     onOpenGameProfiles: () -> Unit,
+    onOpenStorage: () -> Unit = {},
     onToggleGameTurbo: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -103,10 +108,23 @@ fun GamingTelemetryBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val pingMs = snapshot.pingMs
+                val pingColor = when {
+                    pingMs == null -> Color(0xFF94A3B8)
+                    pingMs < 60 -> Color(0xFF10B981)
+                    pingMs <= 120 -> Color(0xFFF59E0B)
+                    else -> Color(0xFFEF4444)
+                }
+                val pingText = if (pingMs != null) "${pingMs} ms" else "-- ms"
+                val storageText = String.format(Locale.US, "%.1f GB", snapshot.freeStorageGb)
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(end = 8.dp)
                 ) {
                     TelemetryChip(
                         icon = Icons.Default.DeviceThermostat,
@@ -121,6 +139,24 @@ fun GamingTelemetryBar(
                         tint = accentColor,
                         fontFamily = mono
                     )
+                    TelemetryChip(
+                        icon = Icons.Default.Wifi,
+                        text = pingText,
+                        tint = pingColor,
+                        textColor = pingColor,
+                        fontFamily = mono
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable(onClick = onOpenStorage)
+                    ) {
+                        TelemetryChip(
+                            icon = Icons.Default.Storage,
+                            text = storageText,
+                            tint = Color(0xFF38BDF8),
+                            fontFamily = mono
+                        )
+                    }
                     TelemetryChip(
                         icon = Icons.Default.Speed,
                         text = "${snapshot.refreshRateHz} Hz",

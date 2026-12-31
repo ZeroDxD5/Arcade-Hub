@@ -42,7 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arcadehub.app.data.GameProgressStatus
 import com.arcadehub.app.data.InstalledAppItem
+import com.arcadehub.app.ui.components.ProgressStatusBadge
 
 /**
  * DISEÑO 3: PANEL BENTO / DASHBOARD ASIMÉTRICO (Estilo Xbox / Steam Big Picture)
@@ -138,6 +140,12 @@ fun BentoDashboardLayout(
                             .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
+                    if (lastPlayed.progressStatus != GameProgressStatus.NONE) {
+                        ProgressStatusBadge(
+                            status = lastPlayed.progressStatus,
+                            modifier = Modifier.align(Alignment.TopEnd)
+                        )
+                    }
 
                     AppIconImage(
                         label = lastPlayed.label,
@@ -363,6 +371,13 @@ private fun BentoSmallCard(
                 )
                 .padding(12.dp)
         ) {
+            if (item.progressStatus != GameProgressStatus.NONE) {
+                ProgressStatusBadge(
+                    status = item.progressStatus,
+                    compact = true,
+                    modifier = Modifier.align(Alignment.TopStart)
+                )
+            }
             if (item.isFavorite) {
                 Icon(
                     imageVector = Icons.Default.Favorite,

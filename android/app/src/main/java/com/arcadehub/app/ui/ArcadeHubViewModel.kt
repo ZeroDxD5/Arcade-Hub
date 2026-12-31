@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.arcadehub.app.data.ArcadePreferences
 import com.arcadehub.app.data.DEFAULT_CONSOLE_FOLDERS
 import com.arcadehub.app.data.GameCategory
+import com.arcadehub.app.data.GameOrientation
+import com.arcadehub.app.data.GameProgressStatus
 import com.arcadehub.app.data.InstalledAppItem
 import com.arcadehub.app.data.InstalledGamesManager
 import com.arcadehub.app.data.LayoutStyle
@@ -20,7 +22,9 @@ import com.arcadehub.app.export.PdfCatalogExporter
 import com.arcadehub.app.export.WhatsAppShareHelper
 import com.arcadehub.app.turbo.DeviceTelemetry
 import com.arcadehub.app.turbo.DeviceTelemetrySnapshot
+import com.arcadehub.app.turbo.GameStorageEntry
 import com.arcadehub.app.turbo.GameTurboOverlayService
+import com.arcadehub.app.turbo.SystemDisplaySnapshot
 import com.arcadehub.app.updater.AppUpdater
 import com.arcadehub.app.updater.UpdateCheckResult
 import com.arcadehub.app.utils.ConsoleAudioHelper
@@ -50,6 +54,9 @@ data class ArcadeUiState(
     val favoritesOnly: Boolean = false,
     val selectedFolder: String = "Todos",
     val selectedCategory: GameCategory? = null,
+    val selectedProgressFilter: GameProgressStatus? = null,
+    val storageEntries: List<GameStorageEntry> = emptyList(),
+    val isLoadingStorage: Boolean = false,
     val isLoading: Boolean = true,
     val updateCheckResult: UpdateCheckResult? = null,
     val isCheckingUpdate: Boolean = false,
@@ -66,6 +73,8 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var pendingLaunchPackage: String? = null
     private var pendingLaunchTimeMillis: Long = 0L
+    private var pendingDisplaySnapshot: SystemDisplaySnapshot? = null
+    private var pingCheckInFlight: Boolean = false
 
     private val _uiState = MutableStateFlow(
         ArcadeUiState(telemetry = DeviceTelemetry.readSnapshot(application))
@@ -88,8 +97,47 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshTelemetry() {
-        val snap = DeviceTelemetry.readSnapshot(getApplication())
+        val currentPing = _uiState.value.telemetry.pingMs
+        val snap = DeviceTelemetry.readSnapshot(getApplication()).copy(pingMs = currentPing)
         _uiState.value = _uiState.value.copy(telemetry = snap)
+    }
+
+    fun refreshPing() {
+        if (pingCheckInFlight) return
+        pingCheckInFlight = true
+        viewModelScope.launch {
+            val ms = withContext(Dispatchers.IO) {
+                DeviceTelemetry.measurePingMs(getApplication())
+            }
+            _uiState.value = _uiState.value.copy(
+                telemetry = _uiState.value.telemetry.copy(pingMs = ms)
+            )
+            pingCheckInFlight = false
+        }
+    }
+
+    fun loadStorageUsage() {
+        if (_uiState.value.isLoadingStorage) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingStorage = true)
+            val library = _uiState.value.allApps.filter { it.isInLibrary }
+            val entries = withContext(Dispatchers.IO) {
+                DeviceTelemetry.queryGamesStorageUsage(getApplication(), library)
+            }
+            _uiState.value = _uiState.value.copy(
+                storageEntries = entries,
+                isLoadingStorage = false,
+                telemetry = _uiState.value.telemetry.copy(
+                    freeStorageGb = DeviceTelemetry.readFreeStorageGb()
+                )
+            )
+        }
+    }
+
+    fun restoreSystemDisplayIfNeeded() {
+        val snap = pendingDisplaySnapshot ?: return
+        pendingDisplaySnapshot = null
+        DeviceTelemetry.restoreSystemDisplaySnapshot(getApplication(), snap)
     }
 
     fun boostRamNow() {
@@ -131,6 +179,74 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
             )
         )
         viewModelScope.launch { prefsRepo.setGameProfile(packageName, profile) }
+    }
+
+    fun setGameProgress(packageName: String, status: GameProgressStatus) {
+        val updatedMap = if (status == GameProgressStatus.NONE) {
+            _uiState.value.preferences.gameProgress - packageName
+        } else {
+            _uiState.value.preferences.gameProgress + (packageName to status)
+        }
+        _uiState.value = _uiState.value.copy(
+            allApps = _uiState.value.allApps.map { item ->
+                if (item.packageName == packageName) item.copy(progressStatus = status) else item
+            },
+            preferences = _uiState.value.preferences.copy(gameProgress = updatedMap),
+            statusMessage = if (status == GameProgressStatus.NONE) {
+                "Etiqueta de progreso quitada."
+            } else {
+                "Estado: ${status.label}"
+            }
+        )
+        viewModelScope.launch { prefsRepo.setGameProgress(packageName, status) }
+    }
+
+    fun setGameOrientation(packageName: String, orientation: GameOrientation) {
+        val updatedMap = if (orientation == GameOrientation.AUTO) {
+            _uiState.value.preferences.gameOrientations - packageName
+        } else {
+            _uiState.value.preferences.gameOrientations + (packageName to orientation)
+        }
+        _uiState.value = _uiState.value.copy(
+            allApps = _uiState.value.allApps.map { item ->
+                if (item.packageName == packageName) item.copy(preferredOrientation = orientation) else item
+            },
+            preferences = _uiState.value.preferences.copy(gameOrientations = updatedMap),
+            statusMessage = "Orientación: ${orientation.label}"
+        )
+        viewModelScope.launch { prefsRepo.setGameOrientation(packageName, orientation) }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(keepScreenOn = enabled),
+            statusMessage = if (enabled) {
+                "Pantalla siempre activa habilitada."
+            } else {
+                "Pantalla siempre activa deshabilitada."
+            }
+        )
+        ConsoleAudioHelper.playSelect(_uiState.value.preferences.soundEffectsEnabled)
+        viewModelScope.launch { prefsRepo.setKeepScreenOn(enabled) }
+    }
+
+    fun setBreakReminderMinutes(minutes: Int) {
+        val clean = minutes.coerceAtLeast(0)
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(breakReminderMinutes = clean),
+            statusMessage = if (clean > 0) {
+                "Descanso visual 20-20-20 cada $clean min."
+            } else {
+                "Recordatorio de descanso desactivado."
+            }
+        )
+        ConsoleAudioHelper.playSelect(_uiState.value.preferences.soundEffectsEnabled)
+        viewModelScope.launch { prefsRepo.setBreakReminderMinutes(clean) }
+    }
+
+    fun selectProgressFilter(status: GameProgressStatus?) {
+        ConsoleAudioHelper.playNavigate(_uiState.value.preferences.soundEffectsEnabled)
+        _uiState.value = _uiState.value.copy(selectedProgressFilter = status)
     }
 
     fun setGameTurboEnabled(enabled: Boolean) {
@@ -611,6 +727,16 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                 delay(650L)
             }
 
+            // Captura el brillo automático y la rotación actual antes de abrir el juego para restaurarlos al volver
+            if (DeviceTelemetry.canWriteSettings(app)) {
+                pendingDisplaySnapshot = DeviceTelemetry.captureSystemDisplaySnapshot(app)
+                DeviceTelemetry.lockManualBrightness(app)
+                val orientation = target?.preferredOrientation ?: GameOrientation.AUTO
+                if (orientation != GameOrientation.AUTO) {
+                    DeviceTelemetry.applyPreferredOrientation(app, orientation)
+                }
+            }
+
             if (brightnessTarget > 0f) {
                 DeviceTelemetry.applySystemBrightnessIfAllowed(app, brightnessTarget)
             }
@@ -620,7 +746,9 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                     context = app,
                     gamePackage = packageName,
                     gameLabel = target?.label ?: "Juego",
-                    initialBrightness = brightnessTarget
+                    initialBrightness = brightnessTarget,
+                    keepScreenOn = _uiState.value.preferences.keepScreenOn,
+                    breakReminderMinutes = _uiState.value.preferences.breakReminderMinutes
                 )
             }
 

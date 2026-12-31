@@ -48,7 +48,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import com.arcadehub.app.data.GameProgressStatus
 import com.arcadehub.app.data.InstalledAppItem
+import com.arcadehub.app.ui.components.ProgressStatusBadge
 import kotlin.math.absoluteValue
 
 /**
@@ -272,32 +274,43 @@ fun SwitchConsoleLayout(
                                     border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
                                     color = accent.copy(alpha = 0.16f)
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(8.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        AppIconImage(
-                                            label = item.label,
-                                            iconAsset = asset,
-                                            fallbackFontSize = 18.sp,
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        Column(
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .aspectRatio(1f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = item.label,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = MaterialTheme.colorScheme.onBackground,
-                                            textAlign = TextAlign.Center
-                                        )
+                                                .fillMaxSize()
+                                                .padding(8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            AppIconImage(
+                                                label = item.label,
+                                                iconAsset = asset,
+                                                fallbackFontSize = 18.sp,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(1f)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = item.label,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onBackground,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                        if (item.progressStatus != GameProgressStatus.NONE) {
+                                            ProgressStatusBadge(
+                                                status = item.progressStatus,
+                                                compact = true,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(6.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -477,6 +490,14 @@ private fun ConsolePosterCard(
                         .clip(RoundedCornerShape(26.dp))
                 }
             )
+            if (item.progressStatus != GameProgressStatus.NONE) {
+                ProgressStatusBadge(
+                    status = item.progressStatus,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                )
+            }
         }
     }
 }

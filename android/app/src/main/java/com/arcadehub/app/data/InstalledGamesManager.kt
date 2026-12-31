@@ -75,6 +75,8 @@ class InstalledGamesManager(private val context: Context) {
                         folders = assignedFolders,
                         notes = prefs.gameNotes[packageName].orEmpty(),
                         performanceProfile = prefs.gameProfiles[packageName] ?: prefs.defaultProfile,
+                        progressStatus = prefs.gameProgress[packageName] ?: GameProgressStatus.NONE,
+                        preferredOrientation = prefs.gameOrientations[packageName] ?: GameOrientation.AUTO,
                         launchCount = prefs.launchCounts[packageName] ?: 0,
                         totalMinutesPlayed = mergedMinutes,
                         lastLaunchedMillis = prefs.lastLaunched[packageName]
@@ -105,6 +107,8 @@ class InstalledGamesManager(private val context: Context) {
                     folders = assignedFolders,
                     notes = prefs.gameNotes[pkgKey].orEmpty(),
                     performanceProfile = prefs.gameProfiles[pkgKey] ?: prefs.defaultProfile,
+                    progressStatus = prefs.gameProgress[pkgKey] ?: GameProgressStatus.NONE,
+                    preferredOrientation = prefs.gameOrientations[pkgKey] ?: GameOrientation.AUTO,
                     launchCount = prefs.launchCounts[pkgKey] ?: 0,
                     totalMinutesPlayed = prefs.playMinutes[pkgKey] ?: 0,
                     lastLaunchedMillis = prefs.lastLaunched[pkgKey]
