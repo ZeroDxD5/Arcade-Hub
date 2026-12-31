@@ -38,6 +38,7 @@ data class ArcadeUiState(
     val isLoading: Boolean = true,
     val updateCheckResult: UpdateCheckResult? = null,
     val isCheckingUpdate: Boolean = false,
+    val updateBannerDismissed: Boolean = false,
     val downloadProgress: Float? = null,
     val statusMessage: String? = null
 )
@@ -64,6 +65,8 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
         }
+        // Verificación silenciosa en segundo plano al iniciar la app
+        checkForUpdates(silent = true)
     }
 
     fun refreshTelemetry() {
@@ -262,15 +265,42 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun checkForUpdates() {
+    fun checkForUpdates(silent: Boolean = false) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isCheckingUpdate = true, updateCheckResult = null)
+            if (!silent) {
+                _uiState.value = _uiState.value.copy(
+                    isCheckingUpdate = true,
+                    updateCheckResult = null,
+                    updateBannerDismissed = false
+                )
+            }
             val result = AppUpdater.checkForUpdates()
-            _uiState.value = _uiState.value.copy(isCheckingUpdate = false, updateCheckResult = result)
+            _uiState.value = if (silent) {
+                // En segundo plano solo mostramos el banner si realmente hay una versión más nueva
+                if (result is UpdateCheckResult.Available) {
+                    _uiState.value.copy(
+                        updateCheckResult = result,
+                        updateBannerDismissed = false
+                    )
+                } else {
+                    _uiState.value
+                }
+            } else {
+                _uiState.value.copy(
+                    isCheckingUpdate = false,
+                    updateCheckResult = result,
+                    updateBannerDismissed = false
+                )
+            }
         }
     }
 
+    fun dismissUpdateBanner() {
+        _uiState.value = _uiState.value.copy(updateBannerDismissed = true)
+    }
+
     fun downloadAndInstallUpdate(url: String) {
+        if (_uiState.value.downloadProgress != null) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(downloadProgress = 0f)
             val result = AppUpdater.downloadApk(getApplication(), url) { progress ->
@@ -278,7 +308,12 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
             }
             _uiState.value = _uiState.value.copy(downloadProgress = null)
             result.onSuccess { file ->
-                AppUpdater.installApk(getApplication(), file)
+                val launched = AppUpdater.installApk(getApplication(), file)
+                if (!launched) {
+                    _uiState.value = _uiState.value.copy(
+                        statusMessage = "Habilitá 'Instalar apps desconocidas' para completar la actualización."
+                    )
+                }
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     statusMessage = err.localizedMessage ?: "Error al descargar el APK."

@@ -264,9 +264,17 @@ class GameTurboOverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        fpsText = makeMetricView("FPS/Hz", "--").also { metricsRow.addView(it.first) }
-        tempText = makeMetricView("TEMP", "--").also { metricsRow.addView(it.first) }
-        ramText = makeMetricView("RAM LIBRE", "--").also { metricsRow.addView(it.first) }
+        val (fpsCard, fpsTv) = makeMetricView("FPS/Hz", "--")
+        metricsRow.addView(fpsCard)
+        fpsText = fpsTv
+
+        val (tempCard, tempTv) = makeMetricView("TEMP", "--")
+        metricsRow.addView(tempCard)
+        tempText = tempTv
+
+        val (ramCard, ramTv) = makeMetricView("RAM LIBRE", "--")
+        metricsRow.addView(ramCard)
+        ramText = ramTv
         root.addView(metricsRow)
         root.addView(spacer(dp(10)))
 

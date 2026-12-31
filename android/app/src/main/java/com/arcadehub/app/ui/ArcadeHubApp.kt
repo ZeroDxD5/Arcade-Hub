@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.AlertDialog
@@ -39,6 +40,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arcadehub.app.BuildConfig
 import com.arcadehub.app.data.InstalledAppItem
 import com.arcadehub.app.data.LayoutStyle
 import com.arcadehub.app.data.PerformanceProfile
@@ -79,6 +82,7 @@ import com.arcadehub.app.ui.layouts.CyberpunkHudLayout
 import com.arcadehub.app.ui.layouts.PhysicalShelfLayout
 import com.arcadehub.app.ui.layouts.SwitchConsoleLayout
 import com.arcadehub.app.ui.layouts.buildIconAsset
+import com.arcadehub.app.updater.UpdateCheckResult
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -104,6 +108,9 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     var showStylePicker by remember { mutableStateOf(false) }
     var showAddGameDialog by remember { mutableStateOf(false) }
     var showProfilesDialog by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    val availableUpdate = state.updateCheckResult as? UpdateCheckResult.Available
 
     // Caché en memoria de íconos + color dominante
     val iconCache = remember { mutableMapOf<String, CachedIconAsset>() }
@@ -176,6 +183,16 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                     )
                 },
                 actions = {
+                    IconButton(onClick = {
+                        showUpdateDialog = true
+                        viewModel.checkForUpdates(silent = false)
+                    }) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = "Buscar actualizaciones",
+                            tint = if (availableUpdate != null) Color(0xFF00E5FF) else topBarContentColor
+                        )
+                    }
                     IconButton(onClick = { showStylePicker = true }) {
                         Icon(
                             imageVector = Icons.Default.Palette,
@@ -203,6 +220,25 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            // Banner visible cuando existe una versión más nueva en GitHub Releases
+            if (availableUpdate != null && !state.updateBannerDismissed) {
+                UpdateAvailableBanner(
+                    tagName = availableUpdate.release.tagName,
+                    downloadUrl = availableUpdate.release.downloadUrl,
+                    downloadProgress = state.downloadProgress,
+                    onUpdateNow = {
+                        val url = availableUpdate.release.downloadUrl
+                        if (url != null) {
+                            viewModel.downloadAndInstallUpdate(url)
+                        } else {
+                            showUpdateDialog = true
+                        }
+                    },
+                    onOpenDetails = { showUpdateDialog = true },
+                    onDismiss = viewModel::dismissUpdateBanner
+                )
+            }
+
             // Barra compacta de telemetría en vivo estilo Samsung Gaming Hub
             GamingTelemetryBar(
                 snapshot = state.telemetry,
@@ -340,6 +376,197 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
             onDismiss = { showAddGameDialog = false }
         )
     }
+
+    if (showUpdateDialog) {
+        UpdateDialog(
+            isChecking = state.isCheckingUpdate,
+            result = state.updateCheckResult,
+            downloadProgress = state.downloadProgress,
+            onCheckAgain = { viewModel.checkForUpdates(silent = false) },
+            onDownloadAndInstall = { url -> viewModel.downloadAndInstallUpdate(url) },
+            onDismiss = { showUpdateDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun UpdateAvailableBanner(
+    tagName: String,
+    downloadUrl: String?,
+    downloadProgress: Float?,
+    onUpdateNow: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .clickable(onClick = onOpenDetails),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF0E2233),
+        border = BorderStroke(1.dp, Color(0xFF00E5FF))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdate,
+                        contentDescription = null,
+                        tint = Color(0xFF00E5FF),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Nueva versión $tagName",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = "Actual: v${BuildConfig.APP_VERSION_NAME}",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (downloadProgress == null) {
+                        Button(
+                            onClick = onUpdateNow,
+                            enabled = downloadUrl != null,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Text("Actualizar ahora", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("Luego", color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                    }
+                }
+            }
+
+            if (downloadProgress != null) {
+                LinearProgressIndicator(
+                    progress = { downloadProgress },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFF00E5FF)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateDialog(
+    isChecking: Boolean,
+    result: UpdateCheckResult?,
+    downloadProgress: Float?,
+    onCheckAgain: () -> Unit,
+    onDownloadAndInstall: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Actualizaciones", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Versión instalada: v${BuildConfig.APP_VERSION_NAME} (build ${BuildConfig.APP_VERSION_CODE})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (isChecking) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "Consultando GitHub Releases...",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    when (result) {
+                        is UpdateCheckResult.Available -> {
+                            Text(
+                                text = "Disponible: ${result.release.tagName}",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = result.release.releaseNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 8,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val url = result.release.downloadUrl
+                            if (downloadProgress != null) {
+                                LinearProgressIndicator(
+                                    progress = { downloadProgress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = "Descargando APK... ${(downloadProgress * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            } else if (url == null) {
+                                Text(
+                                    text = "La release no tiene un archivo APK en assets[0].",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                        is UpdateCheckResult.UpToDate -> {
+                            Text("Estás al día con la última versión (${result.latestTag}).")
+                        }
+                        is UpdateCheckResult.Error -> {
+                            Text(
+                                text = result.message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        null -> {
+                            Text(
+                                text = "Presioná \"Buscar\" para comprobar nuevas versiones.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val available = result as? UpdateCheckResult.Available
+            val url = available?.release?.downloadUrl
+            if (available != null && url != null && downloadProgress == null) {
+                Button(onClick = { onDownloadAndInstall(url) }) {
+                    Text("Actualizar ahora")
+                }
+            } else {
+                Button(onClick = onCheckAgain, enabled = !isChecking && downloadProgress == null) {
+                    Text("Buscar")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cerrar") }
+        }
+    )
 }
 
 @Composable
