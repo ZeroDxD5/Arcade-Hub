@@ -1,8 +1,6 @@
 package com.arcadehub.app.data
 
 import android.content.Context
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -17,12 +15,12 @@ class PreferencesRepository(private val context: Context) {
 
     private object Keys {
         val FAVORITES = stringSetPreferencesKey("favorite_packages")
-        val HIDDEN_APPS = stringSetPreferencesKey("hidden_non_game_packages")
+        val ADDED_PACKAGES = stringSetPreferencesKey("added_packages")
+        val REMOVED_PACKAGES = stringSetPreferencesKey("removed_packages")
         val CATEGORIES_JSON = stringPreferencesKey("categories_json")
         val LAUNCH_COUNTS_JSON = stringPreferencesKey("launch_counts_json")
         val PLAY_MINUTES_JSON = stringPreferencesKey("play_minutes_json")
         val LAST_LAUNCHED_JSON = stringPreferencesKey("last_launched_json")
-        val HIDE_NON_GAMES = booleanPreferencesKey("hide_non_games")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
@@ -30,13 +28,13 @@ class PreferencesRepository(private val context: Context) {
     val preferencesFlow: Flow<ArcadePreferences> = context.arcadeDataStore.data.map { prefs ->
         ArcadePreferences(
             favoritePackages = prefs[Keys.FAVORITES] ?: emptySet(),
-            hiddenNonGamePackages = prefs[Keys.HIDDEN_APPS] ?: emptySet(),
+            addedPackages = prefs[Keys.ADDED_PACKAGES] ?: emptySet(),
+            removedPackages = prefs[Keys.REMOVED_PACKAGES] ?: emptySet(),
             customCategories = decodeStringMap(prefs[Keys.CATEGORIES_JSON])
                 .mapValues { GameCategory.fromStored(it.value) },
             launchCounts = decodeIntMap(prefs[Keys.LAUNCH_COUNTS_JSON]),
             playMinutes = decodeIntMap(prefs[Keys.PLAY_MINUTES_JSON]),
             lastLaunched = decodeLongMap(prefs[Keys.LAST_LAUNCHED_JSON]),
-            hideNonGames = prefs[Keys.HIDE_NON_GAMES] ?: true,
             viewMode = runCatching {
                 LibraryViewMode.valueOf(prefs[Keys.VIEW_MODE] ?: LibraryViewMode.GRID.name)
             }.getOrDefault(LibraryViewMode.GRID),
@@ -54,11 +52,19 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun toggleHidden(packageName: String) {
+    suspend fun setPackageInLibrary(packageName: String, include: Boolean) {
         context.arcadeDataStore.edit { prefs ->
-            val current = (prefs[Keys.HIDDEN_APPS] ?: emptySet()).toMutableSet()
-            if (!current.add(packageName)) current.remove(packageName)
-            prefs[Keys.HIDDEN_APPS] = current
+            val added = (prefs[Keys.ADDED_PACKAGES] ?: emptySet()).toMutableSet()
+            val removed = (prefs[Keys.REMOVED_PACKAGES] ?: emptySet()).toMutableSet()
+            if (include) {
+                added.add(packageName)
+                removed.remove(packageName)
+            } else {
+                added.remove(packageName)
+                removed.add(packageName)
+            }
+            prefs[Keys.ADDED_PACKAGES] = added
+            prefs[Keys.REMOVED_PACKAGES] = removed
         }
     }
 
@@ -86,12 +92,6 @@ class PreferencesRepository(private val context: Context) {
             val last = decodeLongMap(prefs[Keys.LAST_LAUNCHED_JSON]).toMutableMap()
             last[packageName] = now
             prefs[Keys.LAST_LAUNCHED_JSON] = encodeMap(last)
-        }
-    }
-
-    suspend fun setHideNonGames(hide: Boolean) {
-        context.arcadeDataStore.edit { prefs ->
-            prefs[Keys.HIDE_NON_GAMES] = hide
         }
     }
 

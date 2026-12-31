@@ -48,6 +48,11 @@ class InstalledGamesManager(private val context: Context) {
 
                     val detectedGame = isGameApp(appInfo)
                     val category = prefs.customCategories[packageName] ?: inferCategory(label, packageName)
+                    val isInLibrary = when {
+                        prefs.addedPackages.contains(packageName) -> true
+                        prefs.removedPackages.contains(packageName) -> false
+                        else -> detectedGame
+                    }
 
                     InstalledAppItem(
                         packageName = packageName,
@@ -56,11 +61,11 @@ class InstalledGamesManager(private val context: Context) {
                         isDetectedGame = detectedGame,
                         icon = runCatching { pm.getApplicationIcon(appInfo) }.getOrNull(),
                         isFavorite = prefs.favoritePackages.contains(packageName),
+                        isInLibrary = isInLibrary,
                         category = category,
                         launchCount = prefs.launchCounts[packageName] ?: 0,
                         totalMinutesPlayed = prefs.playMinutes[packageName] ?: 0,
-                        lastLaunchedMillis = prefs.lastLaunched[packageName],
-                        isHidden = prefs.hiddenNonGamePackages.contains(packageName)
+                        lastLaunchedMillis = prefs.lastLaunched[packageName]
                     )
                 }
                 .sortedWith(

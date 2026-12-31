@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 data class ArcadeUiState(
-    val apps: List<InstalledAppItem> = emptyList(),
+    val allApps: List<InstalledAppItem> = emptyList(),
     val preferences: ArcadePreferences = ArcadePreferences(),
     val searchQuery: String = "",
     val favoritesOnly: Boolean = false,
@@ -47,7 +47,7 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
             prefsRepo.preferencesFlow.collectLatest { prefs ->
                 val loaded = gamesManager.loadInstalledApps(prefs)
                 _uiState.value = _uiState.value.copy(
-                    apps = loaded,
+                    allApps = loaded,
                     preferences = prefs,
                     isLoading = false
                 )
@@ -71,29 +71,48 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { prefsRepo.toggleFavorite(packageName) }
     }
 
-    fun toggleHidden(packageName: String) {
-        viewModelScope.launch { prefsRepo.toggleHidden(packageName) }
+    fun setPackageInLibrary(packageName: String, include: Boolean) {
+        // Actualización optimista inmediata para cero lag en el modal "+ Agregar juego"
+        _uiState.value = _uiState.value.copy(
+            allApps = _uiState.value.allApps.map { item ->
+                if (item.packageName == packageName) item.copy(isInLibrary = include) else item
+            }
+        )
+        viewModelScope.launch { prefsRepo.setPackageInLibrary(packageName, include) }
     }
 
     fun setCategory(packageName: String, category: GameCategory) {
         viewModelScope.launch { prefsRepo.setCategory(packageName, category) }
     }
 
-    fun setHideNonGames(hide: Boolean) {
-        viewModelScope.launch { prefsRepo.setHideNonGames(hide) }
-    }
-
     fun setViewMode(mode: LibraryViewMode) {
+        // Actualización instantánea en memoria antes de persistir en DataStore
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(viewMode = mode)
+        )
         viewModelScope.launch { prefsRepo.setViewMode(mode) }
     }
 
     fun cycleThemeMode() {
         val next = when (_uiState.value.preferences.themeMode) {
             ThemeMode.DARK -> ThemeMode.LIGHT
-            ThemeMode.LIGHT -> ThemeMode.SYSTEM
+            ThemeMode.LIGHT -> ThemeMode.DARK
             ThemeMode.SYSTEM -> ThemeMode.DARK
         }
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(themeMode = next)
+        )
         viewModelScope.launch { prefsRepo.setThemeMode(next) }
+    }
+
+    fun reloadInstalledApps() {
+        viewModelScope.launch {
+            val loaded = gamesManager.loadInstalledApps(_uiState.value.preferences)
+            _uiState.value = _uiState.value.copy(
+                allApps = loaded,
+                statusMessage = "Biblioteca actualizada."
+            )
+        }
     }
 
     fun launchApp(packageName: String) {
@@ -107,7 +126,7 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun exportAndSharePdf(phone: String) {
         viewModelScope.launch {
-            val filtered = filteredApps()
+            val filtered = libraryApps()
             val file = pdfExporter.generateCatalogPdf(filtered)
             val ok = WhatsAppShareHelper.sharePdfViaWhatsApp(
                 context = getApplication(),
@@ -149,11 +168,11 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.value = _uiState.value.copy(statusMessage = null)
     }
 
-    fun filteredApps(): List<InstalledAppItem> {
+    fun libraryApps(): List<InstalledAppItem> {
         val state = _uiState.value
         val q = state.searchQuery.trim().lowercase()
-        return state.apps.filter { app ->
-            if (state.preferences.hideNonGames && (!app.isDetectedGame || app.isHidden)) return@filter false
+        return state.allApps.filter { app ->
+            if (!app.isInLibrary) return@filter false
             if (state.favoritesOnly && !app.isFavorite) return@filter false
             if (state.selectedCategory != null && app.category != state.selectedCategory) return@filter false
             if (q.isNotEmpty() && !app.label.lowercase().contains(q) && !app.packageName.lowercase().contains(q)) {

@@ -36,21 +36,21 @@ data class InstalledAppItem(
     val isDetectedGame: Boolean,
     val icon: Drawable?,
     val isFavorite: Boolean = false,
+    val isInLibrary: Boolean = false,
     val category: GameCategory = GameCategory.OTRO,
     val launchCount: Int = 0,
     val totalMinutesPlayed: Int = 0,
-    val lastLaunchedMillis: Long? = null,
-    val isHidden: Boolean = false
+    val lastLaunchedMillis: Long? = null
 )
 
 data class ArcadePreferences(
     val favoritePackages: Set<String> = emptySet(),
-    val hiddenNonGamePackages: Set<String> = emptySet(),
+    val addedPackages: Set<String> = emptySet(),
+    val removedPackages: Set<String> = emptySet(),
     val customCategories: Map<String, GameCategory> = emptyMap(),
     val launchCounts: Map<String, Int> = emptyMap(),
     val playMinutes: Map<String, Int> = emptyMap(),
     val lastLaunched: Map<String, Long> = emptyMap(),
-    val hideNonGames: Boolean = true,
     val viewMode: LibraryViewMode = LibraryViewMode.GRID,
     val themeMode: ThemeMode = ThemeMode.DARK
 )
