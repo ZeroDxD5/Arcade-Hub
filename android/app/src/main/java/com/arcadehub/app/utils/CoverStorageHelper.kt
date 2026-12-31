@@ -61,6 +61,48 @@ object CoverStorageHelper {
         }.getOrNull()
     }
 
+    suspend fun saveCustomWallpaper(
+        context: Context,
+        sourceUri: Uri
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.filesDir, "custom_covers").apply { mkdirs() }
+            dir.listFiles { file -> file.name.startsWith("wallpaper-") }?.forEach { it.delete() }
+            val target = File(dir, "wallpaper-${System.currentTimeMillis()}.jpg")
+
+            val decoded = context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            } ?: return@withContext null
+
+            val maxSide = 1280
+            val ratio = minOf(
+                maxSide.toFloat() / decoded.width.coerceAtLeast(1),
+                maxSide.toFloat() / decoded.height.coerceAtLeast(1),
+                1f
+            )
+            val scaled = if (ratio < 1f) {
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * ratio).toInt().coerceAtLeast(1),
+                    (decoded.height * ratio).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                decoded
+            }
+
+            FileOutputStream(target).use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                out.flush()
+            }
+
+            if (scaled !== decoded) scaled.recycle()
+            decoded.recycle()
+
+            target.absolutePath
+        }.getOrNull()
+    }
+
     fun deleteCoverFile(path: String?) {
         if (path.isNullOrBlank()) return
         runCatching { File(path).delete() }

@@ -69,6 +69,26 @@ enum class SortOrder(val label: String) {
     }
 }
 
+enum class WallpaperMode(val label: String) {
+    DEFAULT("Predeterminado"),
+    PSP_WAVES("Ondas PSP/PS3"),
+    NEON_PARTICLES("Partículas Neón"),
+    CUSTOM_IMAGE("Imagen propia");
+
+    companion object {
+        fun fromStored(value: String?): WallpaperMode =
+            entries.firstOrNull { it.name == value } ?: DEFAULT
+    }
+}
+
+data class RomShortcut(
+    val id: String,
+    val name: String,
+    val uriString: String,
+    val emulatorPackage: String,
+    val coverPath: String? = null
+)
+
 enum class ThemeMode {
     SYSTEM,
     DARK,
@@ -84,6 +104,9 @@ data class InstalledAppItem(
     val customCoverPath: String? = null,
     val isFavorite: Boolean = false,
     val isInLibrary: Boolean = false,
+    val isRomShortcut: Boolean = false,
+    val romUri: String? = null,
+    val emulatorPackage: String? = null,
     val category: GameCategory = GameCategory.OTRO,
     val folders: Set<String> = emptySet(),
     val notes: String = "",
@@ -104,6 +127,7 @@ data class ArcadePreferences(
     val favoritePackages: Set<String> = emptySet(),
     val addedPackages: Set<String> = emptySet(),
     val removedPackages: Set<String> = emptySet(),
+    val romShortcuts: List<RomShortcut> = emptyList(),
     val customFolders: Set<String> = emptySet(),
     val gameFolders: Map<String, Set<String>> = emptyMap(),
     val customCoverPaths: Map<String, String> = emptyMap(),
@@ -116,6 +140,11 @@ data class ArcadePreferences(
     val soundEffectsEnabled: Boolean = true,
     val landscapeLocked: Boolean = false,
     val sortOrder: SortOrder = SortOrder.FAVORITES_FIRST,
+    val wallpaperMode: WallpaperMode = WallpaperMode.DEFAULT,
+    val customWallpaperPath: String? = null,
+    val wallpaperOpacity: Float = 0.45f,
+    val wallpaperBlurDp: Float = 0f,
+    val ambilightEnabled: Boolean = true,
     val launchCounts: Map<String, Int> = emptyMap(),
     val playMinutes: Map<String, Int> = emptyMap(),
     val lastLaunched: Map<String, Long> = emptyMap(),

@@ -1,6 +1,9 @@
 package com.arcadehub.app.ui
 
+import android.content.Context
 import android.content.res.Configuration
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -35,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
@@ -57,12 +63,14 @@ import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -78,6 +86,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -125,8 +134,12 @@ import com.arcadehub.app.data.LayoutStyle
 import com.arcadehub.app.data.PerformanceProfile
 import com.arcadehub.app.data.SortOrder
 import com.arcadehub.app.data.ThemeMode
+import com.arcadehub.app.data.WallpaperMode
 import com.arcadehub.app.stats.UsageStatsHelper
+import com.arcadehub.app.ui.components.AmbilightBorderOverlay
+import com.arcadehub.app.ui.components.ConsoleBackdrop
 import com.arcadehub.app.ui.components.GamingTelemetryBar
+import com.arcadehub.app.ui.components.extractGameAmbientColors
 import com.arcadehub.app.ui.layouts.AppIconImage
 import com.arcadehub.app.ui.layouts.BentoDashboardLayout
 import com.arcadehub.app.ui.layouts.CachedIconAsset
@@ -166,8 +179,10 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
 
     var showStylePicker by remember { mutableStateOf(false) }
     var showAddGameDialog by remember { mutableStateOf(false) }
+    var showAddRomDialog by remember { mutableStateOf(false) }
     var showProfilesDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showVisualSettingsDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -183,6 +198,14 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         coverTargetPackage = null
         if (uri != null && targetPkg != null) {
             viewModel.setCustomCover(targetPkg, uri)
+        }
+    }
+
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.setCustomWallpaper(uri)
         }
     }
 
@@ -259,18 +282,26 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
 
     val isDark = state.preferences.themeMode == ThemeMode.DARK
     val isCyber = instantLayoutStyle == LayoutStyle.CYBERPUNK_HUD
+    val hasCustomBackdrop = state.preferences.wallpaperMode != WallpaperMode.DEFAULT
 
-    val topBarContainerColor = when {
+    val activeGameForAmbient = filteredGames.getOrNull(focusedGameIndex)
+    var ambientColors by remember { mutableStateOf(Color(0xFF38BDF8) to Color(0xFFA855F7)) }
+    LaunchedEffect(activeGameForAmbient?.packageName, activeGameForAmbient?.customCoverPath) {
+        ambientColors = extractGameAmbientColors(activeGameForAmbient)
+    }
+
+    val baseTopBarColor = when {
         isCyber -> Color(0xFF000000)
         instantLayoutStyle == LayoutStyle.PHYSICAL_SHELF -> {
             if (isDark) Color(0xFF14110F) else Color(0xFFDCD8D2)
         }
         else -> MaterialTheme.colorScheme.background
     }
+    val topBarContainerColor = if (hasCustomBackdrop) baseTopBarColor.copy(alpha = 0.56f) else baseTopBarColor
     val topBarContentColor = if (isCyber) Color(0xFF00F0FF) else MaterialTheme.colorScheme.onBackground
 
-    val anyDialogOpen = showStylePicker || showAddGameDialog || showProfilesDialog ||
-        showSettingsDialog || showNewFolderDialog || showUpdateDialog ||
+    val anyDialogOpen = showStylePicker || showAddGameDialog || showAddRomDialog || showProfilesDialog ||
+        showSettingsDialog || showVisualSettingsDialog || showNewFolderDialog || showUpdateDialog ||
         contextMenuPackage != null || notesTargetPackage != null
 
     // Bloque unificado de controles (en Landscape vive DENTRO del contenedor desplazable)
@@ -493,6 +524,14 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        ConsoleBackdrop(
+            mode = state.preferences.wallpaperMode,
+            customWallpaperPath = state.preferences.customWallpaperPath,
+            opacity = state.preferences.wallpaperOpacity,
+            blurDp = state.preferences.wallpaperBlurDp,
+            isDark = isDark,
+            accentColor = ambientColors.first
+        )
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
@@ -542,7 +581,13 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                     }
                 },
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = if (isCyber) Color.Black else MaterialTheme.colorScheme.background,
+            containerColor = if (hasCustomBackdrop) {
+                Color.Transparent
+            } else if (isCyber) {
+                Color.Black
+            } else {
+                MaterialTheme.colorScheme.background
+            },
             topBar = {
                 // Cabecera limpia: solo título "Arcade Hub" + Actualizaciones + Diseño + Tema + Recargar (se oculta al deslizar en horizontal)
                 TopAppBar(
@@ -620,6 +665,7 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                                 games = filteredGames,
                                 isLandscape = isLandscape,
                                 focusedIndex = focusedGameIndex,
+                                hasCustomBackdrop = hasCustomBackdrop,
                                 headerContent = embeddedHeader,
                                 getIconAsset = ::getCachedIcon,
                                 onLaunch = { viewModel.launchApp(it.packageName) },
@@ -632,6 +678,7 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                                 games = filteredGames,
                                 isLandscape = isLandscape,
                                 focusedIndex = focusedGameIndex,
+                                hasCustomBackdrop = hasCustomBackdrop,
                                 headerContent = embeddedHeader,
                                 getIconAsset = ::getCachedIcon,
                                 onLaunch = { viewModel.launchApp(it.packageName) },
@@ -655,6 +702,7 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                                 favoritesOnly = state.favoritesOnly,
                                 isDark = isDark,
                                 isLandscape = isLandscape,
+                                hasCustomBackdrop = hasCustomBackdrop,
                                 headerContent = embeddedHeader,
                                 getIconAsset = ::getCachedIcon,
                                 onLaunch = { viewModel.launchApp(it.packageName) },
@@ -668,6 +716,13 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 }
             }
         }
+
+        // Borde Ambilight sutil que toma los colores dominantes del juego seleccionado
+        AmbilightBorderOverlay(
+            enabled = state.preferences.ambilightEnabled,
+            primaryColor = ambientColors.first,
+            secondaryColor = ambientColors.second
+        )
 
         // HUD animado de "Optimizando..." cuando se activa Auto-Boost o Modo Turbo al lanzar
         AnimatedVisibility(
@@ -705,10 +760,27 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
 
     if (showAddGameDialog) {
         AddGamePickerDialog(
-            allApps = state.allApps,
+            allApps = state.allApps.filterNot { it.isRomShortcut },
             getIconAsset = ::getCachedIcon,
             onToggleInclude = { pkg, include -> viewModel.setPackageInLibrary(pkg, include) },
+            onAddRomClick = {
+                showAddGameDialog = false
+                showAddRomDialog = true
+            },
             onDismiss = { showAddGameDialog = false }
+        )
+    }
+
+    if (showAddRomDialog) {
+        AddRomDialog(
+            allApps = state.allApps.filterNot { it.isRomShortcut },
+            isEmulator = viewModel::isEmulatorApp,
+            getIconAsset = ::getCachedIcon,
+            onSave = { name, romUri, emulatorPkg, coverUri ->
+                viewModel.addRomShortcut(name, romUri, emulatorPkg, coverUri)
+                showAddRomDialog = false
+            },
+            onDismiss = { showAddRomDialog = false }
         )
     }
 
@@ -729,7 +801,13 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         QuickSettingsDialog(
             hasUsageStatsPermission = hasUsageStats,
             autoBoostEnabled = state.preferences.autoBoostOnLaunch,
+            wallpaperLabel = state.preferences.wallpaperMode.label,
+            ambilightEnabled = state.preferences.ambilightEnabled,
             onToggleAutoBoost = viewModel::setAutoBoostOnLaunch,
+            onOpenVisualSettings = {
+                showSettingsDialog = false
+                showVisualSettingsDialog = true
+            },
             onSetAsHomeLauncher = { UsageStatsHelper.openHomeLauncherSettings(context) },
             onOpenUsageStatsPermission = { UsageStatsHelper.openUsageStatsSettings(context) },
             onOpenGameProfiles = {
@@ -737,6 +815,23 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 showProfilesDialog = true
             },
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showVisualSettingsDialog) {
+        VisualSettingsDialog(
+            wallpaperMode = state.preferences.wallpaperMode,
+            hasCustomImage = !state.preferences.customWallpaperPath.isNullOrBlank(),
+            opacity = state.preferences.wallpaperOpacity,
+            blurDp = state.preferences.wallpaperBlurDp,
+            ambilightEnabled = state.preferences.ambilightEnabled,
+            onSelectMode = viewModel::setWallpaperMode,
+            onPickImage = { wallpaperPickerLauncher.launch("image/*") },
+            onClearImage = viewModel::clearCustomWallpaper,
+            onOpacityChange = viewModel::setWallpaperOpacity,
+            onBlurChange = viewModel::setWallpaperBlurDp,
+            onToggleAmbilight = viewModel::setAmbilightEnabled,
+            onDismiss = { showVisualSettingsDialog = false }
         )
     }
 
@@ -773,7 +868,11 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 viewModel.setGameProfile(contextGame.packageName, profile)
             },
             onRemoveFromLibrary = {
-                viewModel.setPackageInLibrary(contextGame.packageName, false)
+                if (contextGame.isRomShortcut) {
+                    viewModel.removeRomShortcut(contextGame.packageName)
+                } else {
+                    viewModel.setPackageInLibrary(contextGame.packageName, false)
+                }
                 contextMenuPackage = null
             },
             onDismiss = { contextMenuPackage = null }
@@ -974,7 +1073,10 @@ private fun CreateFolderDialog(
 private fun QuickSettingsDialog(
     hasUsageStatsPermission: Boolean,
     autoBoostEnabled: Boolean,
+    wallpaperLabel: String,
+    ambilightEnabled: Boolean,
     onToggleAutoBoost: (Boolean) -> Unit,
+    onOpenVisualSettings: () -> Unit,
     onSetAsHomeLauncher: () -> Unit,
     onOpenUsageStatsPermission: () -> Unit,
     onOpenGameProfiles: () -> Unit,
@@ -984,7 +1086,34 @@ private fun QuickSettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Ajustes de consola", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenVisualSettings)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.Wallpaper, contentDescription = null, tint = Color(0xFF00E5FF))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Fondo personalizado y Ambilight", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                text = "$wallpaperLabel · Ambilight: ${if (ambilightEnabled) "ON" else "OFF"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1198,15 +1327,17 @@ private fun GameContextMenuDialog(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Notas / Trucos", fontSize = 11.sp, maxLines = 1)
                         }
-                        OutlinedButton(
-                            onClick = onOpenAppInfo,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                        ) {
-                            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Info de la app", fontSize = 11.sp, maxLines = 1)
+                        if (!game.isRomShortcut) {
+                            OutlinedButton(
+                                onClick = onOpenAppInfo,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Info de la app", fontSize = 11.sp, maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -1323,7 +1454,7 @@ private fun GameContextMenuDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Quitar de Arcade Hub",
+                            text = if (game.isRomShortcut) "Eliminar acceso directo ROM" else "Quitar de Arcade Hub",
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 12.sp
                         )
@@ -1746,6 +1877,7 @@ private fun AddGamePickerDialog(
     allApps: List<InstalledAppItem>,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onToggleInclude: (String, Boolean) -> Unit,
+    onAddRomClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -1761,6 +1893,16 @@ private fun AddGamePickerDialog(
         title = { Text("Agregar juego", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onAddRomClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.SportsEsports, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Agregar ROM / ISO de Emulador", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -1774,7 +1916,7 @@ private fun AddGamePickerDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp),
+                        .heightIn(max = 330.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(filtered, key = { it.packageName }) { app ->
@@ -1826,4 +1968,373 @@ private fun AddGamePickerDialog(
             Button(onClick = onDismiss) { Text("Listo") }
         }
     )
+}
+
+@Composable
+private fun AddRomDialog(
+    allApps: List<InstalledAppItem>,
+    isEmulator: (InstalledAppItem) -> Boolean,
+    getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
+    onSave: (name: String, romUri: Uri, emulatorPackage: String, coverUri: Uri?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var selectedRomUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedRomFileName by remember { mutableStateOf<String?>(null) }
+    var romName by remember { mutableStateOf("") }
+    var coverUri by remember { mutableStateOf<Uri?>(null) }
+    var showAllApps by remember { mutableStateOf(false) }
+
+    val detectedEmulators = remember(allApps) { allApps.filter(isEmulator) }
+    val emulatorList = remember(allApps, detectedEmulators, showAllApps) {
+        if (showAllApps || detectedEmulators.isEmpty()) allApps else detectedEmulators
+    }
+    var selectedEmulatorPkg by remember(emulatorList) {
+        mutableStateOf(emulatorList.firstOrNull()?.packageName)
+    }
+
+    val romDocPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            selectedRomUri = uri
+            val fileName = queryDisplayName(context, uri)
+            selectedRomFileName = fileName
+            if (romName.isBlank() && !fileName.isNullOrBlank()) {
+                romName = fileName.substringBeforeLast('.').ifBlank { fileName }
+            }
+        }
+    }
+
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) coverUri = uri
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.SportsEsports, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text("Agregar ROM / ISO", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    OutlinedButton(
+                        onClick = { romDocPicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = selectedRomFileName ?: "Seleccionar archivo ROM / ISO",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                item {
+                    OutlinedTextField(
+                        value = romName,
+                        onValueChange = { romName = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Nombre del juego") },
+                        placeholder = { Text("Ej: God of War II") },
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+
+                item {
+                    OutlinedButton(
+                        onClick = { coverPicker.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (coverUri != null) "Carátula seleccionada ✓" else "Elegir carátula (opcional)",
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (detectedEmulators.isEmpty() || showAllApps) {
+                                "Elegir app / emulador"
+                            } else {
+                                "Emuladores detectados (${detectedEmulators.size})"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                        if (detectedEmulators.isNotEmpty()) {
+                            TextButton(onClick = { showAllApps = !showAllApps }) {
+                                Text(
+                                    text = if (showAllApps) "Solo emuladores" else "Ver todas",
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                items(emulatorList, key = { it.packageName }) { emu ->
+                    val selected = emu.packageName == selectedEmulatorPkg
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedEmulatorPkg = emu.packageName },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            AppIconImage(
+                                label = emu.label,
+                                iconAsset = getIconAsset(emu),
+                                fallbackFontSize = 11.sp,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = emu.label,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = emu.packageName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = selectedRomUri != null && selectedEmulatorPkg != null && romName.trim().isNotEmpty(),
+                onClick = {
+                    val uri = selectedRomUri ?: return@Button
+                    val emu = selectedEmulatorPkg ?: return@Button
+                    onSave(romName.trim(), uri, emu, coverUri)
+                }
+            ) {
+                Text("Guardar ROM")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@Composable
+private fun VisualSettingsDialog(
+    wallpaperMode: WallpaperMode,
+    hasCustomImage: Boolean,
+    opacity: Float,
+    blurDp: Float,
+    ambilightEnabled: Boolean,
+    onSelectMode: (WallpaperMode) -> Unit,
+    onPickImage: () -> Unit,
+    onClearImage: () -> Unit,
+    onOpacityChange: (Float) -> Unit,
+    onBlurChange: (Float) -> Unit,
+    onToggleAmbilight: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Wallpaper, contentDescription = null, tint = Color(0xFF00E5FF))
+                Text("Fondo y Ambilight", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Estilo de fondo", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    WallpaperMode.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            pair.forEach { mode ->
+                                val selected = wallpaperMode == mode
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable {
+                                            if (mode == WallpaperMode.CUSTOM_IMAGE && !hasCustomImage) {
+                                                onPickImage()
+                                            } else {
+                                                onSelectMode(mode)
+                                            }
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) Color(0x3300E5FF) else MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) Color(0xFF00E5FF) else Color.Transparent
+                                    )
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onPickImage,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Elegir imagen", fontSize = 11.sp)
+                    }
+                    if (hasCustomImage) {
+                        TextButton(onClick = onClearImage) {
+                            Text("Quitar", fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                if (wallpaperMode != WallpaperMode.DEFAULT) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Opacidad: ${(opacity * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Slider(
+                            value = opacity,
+                            onValueChange = onOpacityChange,
+                            valueRange = 0.1f..1f
+                        )
+                        Text(
+                            text = "Desenfoque: ${blurDp.toInt()} dp",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Slider(
+                            value = blurDp,
+                            onValueChange = onBlurChange,
+                            valueRange = 0f..24f
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (ambilightEnabled) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column {
+                            Text("Borde Ambilight", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                "Ilumina los bordes según el juego elegido.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = ambilightEnabled,
+                        onCheckedChange = onToggleAmbilight
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Listo") }
+        }
+    )
+}
+
+private fun queryDisplayName(context: Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
 }

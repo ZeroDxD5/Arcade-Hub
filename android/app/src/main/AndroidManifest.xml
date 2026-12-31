@@ -86,5 +86,18 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Widget 4x2 de escritorio: últimos 4 juegos + temperatura en vivo -->
+        <receiver
+            android:name=".widget.ArcadeHubWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.arcadehub.app.action.REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/arcade_hub_widget_info" />
+        </receiver>
+
     </application>
 </manifest>

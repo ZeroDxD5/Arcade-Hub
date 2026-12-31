@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import com.arcadehub.app.stats.UsageStatsHelper
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,7 @@ class InstalledGamesManager(private val context: Context) {
             val ownPackage = context.packageName
             val systemUsageMinutes = UsageStatsHelper.queryForegroundMinutes(context)
 
-            resolved
+            val installedItems = resolved
                 .mapNotNull { it.activityInfo?.applicationInfo }
                 .distinctBy { it.packageName }
                 .filter { it.packageName != ownPackage }
@@ -79,6 +80,38 @@ class InstalledGamesManager(private val context: Context) {
                         lastLaunchedMillis = prefs.lastLaunched[packageName]
                     )
                 }
+
+            val iconByPackage = installedItems.associateBy({ it.packageName }, { it.icon })
+            val labelByPackage = installedItems.associateBy({ it.packageName }, { it.label })
+
+            val romItems = prefs.romShortcuts.map { rom ->
+                val pkgKey = "rom:${rom.id}"
+                val category = prefs.customCategories[pkgKey] ?: GameCategory.EMULADORES
+                val assignedFolders = prefs.gameFolders[pkgKey] ?: setOf("Emuladores")
+                val emuLabel = labelByPackage[rom.emulatorPackage] ?: rom.emulatorPackage.substringAfterLast('.')
+                InstalledAppItem(
+                    packageName = pkgKey,
+                    label = rom.name,
+                    versionName = "ROM • $emuLabel",
+                    isDetectedGame = true,
+                    icon = iconByPackage[rom.emulatorPackage],
+                    customCoverPath = prefs.customCoverPaths[pkgKey] ?: rom.coverPath,
+                    isFavorite = prefs.favoritePackages.contains(pkgKey),
+                    isInLibrary = true,
+                    isRomShortcut = true,
+                    romUri = rom.uriString,
+                    emulatorPackage = rom.emulatorPackage,
+                    category = category,
+                    folders = assignedFolders,
+                    notes = prefs.gameNotes[pkgKey].orEmpty(),
+                    performanceProfile = prefs.gameProfiles[pkgKey] ?: prefs.defaultProfile,
+                    launchCount = prefs.launchCounts[pkgKey] ?: 0,
+                    totalMinutesPlayed = prefs.playMinutes[pkgKey] ?: 0,
+                    lastLaunchedMillis = prefs.lastLaunched[pkgKey]
+                )
+            }
+
+            (installedItems + romItems)
                 .sortedWith(
                     compareByDescending<InstalledAppItem> { it.isFavorite }
                         .thenByDescending { it.launchCount }
@@ -95,6 +128,42 @@ class InstalledGamesManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun launchRom(romUriString: String, emulatorPackage: String): Boolean {
+        val uri = runCatching { Uri.parse(romUriString) }.getOrNull() ?: return false
+        val primary = Intent(Intent.ACTION_VIEW).apply {
+            setData(uri)
+            setPackage(emulatorPackage)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching {
+            context.startActivity(primary)
+            true
+        }.getOrDefault(false)
+        if (opened) return true
+
+        val fallback = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "*/*")
+            setPackage(emulatorPackage)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(fallback)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun isEmulatorApp(label: String, packageName: String): Boolean {
+        val haystack = "$label $packageName".lowercase()
+        val keywords = listOf(
+            "armsx2", "nethersx2", "aethersx2", "ppsspp", "retroarch", "dolphin",
+            "citra", "lime3ds", "drastic", "melonds", "duckstation", "yuzu",
+            "sudachi", "ryujinx", "skyline", "winlator", "vita3k", "flycast",
+            "mupen64", "scummvm", "myboy", "pizzaboy", "epsxe", "redream",
+            "snes9x", "emulator", "emulador", "emu"
+        )
+        return keywords.any { haystack.contains(it) }
+    }
+
     private fun isGameApp(info: ApplicationInfo): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && info.category == ApplicationInfo.CATEGORY_GAME) {
             return true
@@ -104,14 +173,14 @@ class InstalledGamesManager(private val context: Context) {
             return true
         }
         val pkg = info.packageName.lowercase()
-        val keywords = listOf("game", "games", "gaming", "arcade", "play.", "chess", "racing", "soccer", "craft", "ppsspp", "retroarch", "aether", "armsx2", "nethersx2", "dolphin", "citra", "drastic")
+        val keywords = listOf("game", "games", "gaming", "arcade", "play.", "chess", "racing", "soccer", "craft", "ppsspp", "retroarch", "aether", "armsx2", "nethersx2", "dolphin", "citra", "drastic", "duckstation")
         return keywords.any { pkg.contains(it) }
     }
 
     private fun inferCategory(label: String, packageName: String): GameCategory {
         val haystack = "$label $packageName".lowercase()
         return when {
-            listOf("ppsspp", "retroarch", "dolphin", "citra", "aether", "armsx2", "nethersx2", "drastic", "duckstation", "emulator", "emu").any { haystack.contains(it) } -> GameCategory.EMULADORES
+            isEmulatorApp(label, packageName) -> GameCategory.EMULADORES
             listOf("race", "racing", "drift", "asphalt", "kart").any { haystack.contains(it) } -> GameCategory.CARRERAS
             listOf("fc", "fifa", "football", "soccer", "nba", "sport").any { haystack.contains(it) } -> GameCategory.DEPORTES
             listOf("chess", "tactic", "clash", "strategy", "civilization").any { haystack.contains(it) } -> GameCategory.ESTRATEGIA

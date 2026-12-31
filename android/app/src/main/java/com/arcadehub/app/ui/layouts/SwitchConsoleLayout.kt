@@ -62,6 +62,7 @@ fun SwitchConsoleLayout(
     games: List<InstalledAppItem>,
     isLandscape: Boolean = false,
     focusedIndex: Int = 0,
+    hasCustomBackdrop: Boolean = false,
     headerContent: (@Composable () -> Unit)? = null,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onLaunch: (InstalledAppItem) -> Unit,
@@ -104,11 +105,19 @@ fun SwitchConsoleLayout(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(
-                        dominant.copy(alpha = 0.56f),
-                        dominant.copy(alpha = 0.22f),
-                        MaterialTheme.colorScheme.background
-                    )
+                    colors = if (hasCustomBackdrop) {
+                        listOf(
+                            dominant.copy(alpha = 0.24f),
+                            dominant.copy(alpha = 0.08f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.35f)
+                        )
+                    } else {
+                        listOf(
+                            dominant.copy(alpha = 0.56f),
+                            dominant.copy(alpha = 0.22f),
+                            MaterialTheme.colorScheme.background
+                        )
+                    }
                 )
             )
     ) {

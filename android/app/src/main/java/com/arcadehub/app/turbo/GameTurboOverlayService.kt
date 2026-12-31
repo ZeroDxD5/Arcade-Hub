@@ -19,6 +19,9 @@ import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
+import android.media.MediaRecorder
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -45,6 +48,8 @@ import android.widget.TextView
 import android.widget.Toast
 import com.arcadehub.app.R
 import com.arcadehub.app.utils.ConsoleAudioHelper
+import java.io.File
+import java.io.FileInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,12 +63,14 @@ class GameTurboOverlayService : Service() {
         const val EXTRA_INITIAL_BRIGHTNESS = "extra_initial_brightness"
 
         private const val ACTION_CAPTURE_SCREENSHOT = "com.arcadehub.app.action.CAPTURE_SCREENSHOT"
+        private const val ACTION_START_RECORDING = "com.arcadehub.app.action.START_RECORDING"
         private const val EXTRA_PROJECTION_CODE = "extra_projection_code"
         private const val EXTRA_PROJECTION_DATA = "extra_projection_data"
 
         private const val CHANNEL_SCREENSHOTS = "arcade_hub_screenshots"
         private const val NOTIF_ID_CAPTURE = 4402
         private const val NOTIF_ID_SAVED = 4403
+        private const val NOTIF_ID_CLIP_SAVED = 4404
 
         fun start(
             context: Context,
@@ -83,6 +90,21 @@ class GameTurboOverlayService : Service() {
         fun captureScreenshot(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, GameTurboOverlayService::class.java).apply {
                 action = ACTION_CAPTURE_SCREENSHOT
+                putExtra(EXTRA_PROJECTION_CODE, resultCode)
+                putExtra(EXTRA_PROJECTION_DATA, data)
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
+
+        fun startScreenRecording(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, GameTurboOverlayService::class.java).apply {
+                action = ACTION_START_RECORDING
                 putExtra(EXTRA_PROJECTION_CODE, resultCode)
                 putExtra(EXTRA_PROJECTION_DATA, data)
             }
@@ -137,10 +159,24 @@ class GameTurboOverlayService : Service() {
     private var sessionAlarmMinutes: Int = 0 // 0 = Off, 30, 60
     private var alarmTriggered: Boolean = false
 
-    // MediaProjection temporal para captura rápida
+    // MediaProjection temporal para captura rápida y grabación de clip
     private var activeProjection: MediaProjection? = null
     private var activeVirtualDisplay: VirtualDisplay? = null
     private var activeImageReader: ImageReader? = null
+
+    private var isRecording: Boolean = false
+    private var recordingStartMillis: Long = 0L
+    private var recordingTempFile: File? = null
+    private var mediaRecorder: MediaRecorder? = null
+    private var recordProjection: MediaProjection? = null
+    private var recordVirtualDisplay: VirtualDisplay? = null
+    private var recordingBadgeView: TextView? = null
+    private var recordBlinkOn: Boolean = true
+
+    // Refuerzo de audio nativo (sesión global 0)
+    private var gamerAudioEnabled: Boolean = false
+    private var bassBoost: BassBoost? = null
+    private var equalizer: Equalizer? = null
 
     // Referencias de telemetría del panel
     private var fpsText: TextView? = null
@@ -152,6 +188,8 @@ class GameTurboOverlayService : Service() {
     private var boostStatusText: TextView? = null
     private var dndButton: Button? = null
     private var crosshairToggleBtn: Button? = null
+    private var recordBtn: Button? = null
+    private var audioBoostBtn: Button? = null
     private val alarmButtons = mutableMapOf<Int, Button>()
     private val colorButtons = mutableMapOf<CrosshairColor, Button>()
     private val sizeButtons = mutableMapOf<CrosshairSize, Button>()
@@ -200,6 +238,20 @@ class GameTurboOverlayService : Service() {
         }
     }
 
+    private val recordingTimerRunnable = object : Runnable {
+        override fun run() {
+            if (!isRecording) return
+            recordBlinkOn = !recordBlinkOn
+            val sec = ((System.currentTimeMillis() - recordingStartMillis) / 1000L).coerceAtLeast(0L)
+            val mins = sec / 60L
+            val remSec = sec % 60L
+            val dot = if (recordBlinkOn) "●" else "○"
+            val label = String.format(Locale.US, "%s REC %02d:%02d", dot, mins, remSec)
+            recordingBadgeView?.text = label
+            mainHandler.postDelayed(this, 500L)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -222,6 +274,22 @@ class GameTurboOverlayService : Service() {
                 performScreenshotCapture(code, data)
             } else {
                 Toast.makeText(this, "No se recibió permiso de captura", Toast.LENGTH_SHORT).show()
+            }
+            return START_STICKY
+        }
+
+        if (intent?.action == ACTION_START_RECORDING) {
+            val code = intent.getIntExtra(EXTRA_PROJECTION_CODE, 0)
+            @Suppress("DEPRECATION")
+            val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+            } else {
+                intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
+            }
+            if (data != null && code != 0) {
+                performStartRecording(code, data)
+            } else {
+                Toast.makeText(this, "No se recibió permiso de grabación", Toast.LENGTH_SHORT).show()
             }
             return START_STICKY
         }
@@ -611,7 +679,7 @@ class GameTurboOverlayService : Service() {
         root.addView(crosshairBox)
         root.addView(spacer(dp(8)))
 
-        // Captura de pantalla rápida + Atajos a apps flotantes (Discord, WhatsApp, Navegador)
+        // Captura rápida + Grabador de clips (video MP4 H.264) + Audio Gamer (Bass Boost)
         val toolsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -619,7 +687,7 @@ class GameTurboOverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        val screenshotBtn = makeHudButton("Captura rápida", "#2563EB", Color.WHITE) {
+        val screenshotBtn = makeHudButton("Captura", "#2563EB", Color.WHITE) {
             hidePanel()
             mainHandler.postDelayed({
                 ScreenshotPermissionActivity.launch(this@GameTurboOverlayService)
@@ -627,9 +695,43 @@ class GameTurboOverlayService : Service() {
         }
         toolsRow.addView(
             screenshotBtn,
-            LinearLayout.LayoutParams(0, dp(34), 1f)
+            LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(4) }
+        )
+
+        val clipBtn = makeHudButton(
+            if (isRecording) "Detener REC" else "Grabar clip",
+            if (isRecording) "#DC2626" else "#E11D48",
+            Color.WHITE
+        ) {
+            if (isRecording) {
+                stopScreenRecording(saveClip = true)
+            } else {
+                hidePanel()
+                mainHandler.postDelayed({
+                    ScreenshotPermissionActivity.launchForRecording(this@GameTurboOverlayService)
+                }, 180L)
+            }
+        }
+        recordBtn = clipBtn
+        toolsRow.addView(
+            clipBtn,
+            LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(4) }
         )
         root.addView(toolsRow)
+        root.addView(spacer(dp(6)))
+
+        val audioBtn = makeHudButton(
+            if (gamerAudioEnabled) "Audio Gamer (Bass Boost): ON" else "Audio Gamer (Bass Boost): OFF",
+            if (gamerAudioEnabled) "#059669" else "#1E293B",
+            Color.WHITE
+        ) {
+            toggleGamerAudio()
+        }
+        audioBoostBtn = audioBtn
+        root.addView(
+            audioBtn,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32))
+        )
         root.addView(spacer(dp(6)))
 
         val appsRow = LinearLayout(this).apply {
@@ -765,6 +867,8 @@ class GameTurboOverlayService : Service() {
         boostStatusText = null
         dndButton = null
         crosshairToggleBtn = null
+        recordBtn = null
+        audioBoostBtn = null
         alarmButtons.clear()
         colorButtons.clear()
         sizeButtons.clear()
@@ -1090,6 +1194,333 @@ class GameTurboOverlayService : Service() {
         activeProjection = null
     }
 
+    private fun performStartRecording(resultCode: Int, data: Intent) {
+        if (isRecording) {
+            stopScreenRecording(saveClip = true)
+            return
+        }
+        val notif = buildForegroundNotification("Grabando clip de partida...")
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIF_ID_CAPTURE,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(NOTIF_ID_CAPTURE, notif)
+            }
+        }.onFailure {
+            Toast.makeText(this, "No se pudo iniciar la grabación", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        val projection = runCatching { manager?.getMediaProjection(resultCode, data) }.getOrNull()
+        if (projection == null) {
+            stopForegroundSafely()
+            Toast.makeText(this, "Permiso de grabación no disponible", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager?.defaultDisplay?.getRealMetrics(metrics)
+        val rawW = metrics.widthPixels.coerceAtLeast(320)
+        val rawH = metrics.heightPixels.coerceAtLeast(320)
+        val maxEdge = 1280f
+        val scale = minOf(maxEdge / maxOf(rawW, rawH).toFloat(), 1f)
+        val width = ((rawW * scale).toInt() / 2) * 2
+        val height = ((rawH * scale).toInt() / 2) * 2
+        val density = metrics.densityDpi.coerceAtLeast(160)
+
+        val tempFile = File(cacheDir, "clip_${System.currentTimeMillis()}.mp4")
+        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(this)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+
+        val started = runCatching {
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            recorder.setVideoEncodingBitRate(5_000_000)
+            recorder.setVideoFrameRate(30)
+            recorder.setVideoSize(width.coerceAtLeast(320), height.coerceAtLeast(320))
+            recorder.setOutputFile(tempFile.absolutePath)
+            recorder.prepare()
+
+            recordProjection = projection
+            projection.registerCallback(
+                object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        mainHandler.post {
+                            if (isRecording) stopScreenRecording(saveClip = true)
+                        }
+                    }
+                },
+                mainHandler
+            )
+
+            recordVirtualDisplay = projection.createVirtualDisplay(
+                "ArcadeHubRecorder",
+                width.coerceAtLeast(320),
+                height.coerceAtLeast(320),
+                density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                recorder.surface,
+                null,
+                mainHandler
+            )
+
+            recorder.start()
+            true
+        }.getOrElse {
+            runCatching { recorder.release() }
+            runCatching { projection.stop() }
+            runCatching { tempFile.delete() }
+            recordProjection = null
+            recordVirtualDisplay = null
+            stopForegroundSafely()
+            Toast.makeText(this, "No se pudo iniciar el grabador H.264", Toast.LENGTH_SHORT).show()
+            false
+        }
+
+        if (!started) return
+        mediaRecorder = recorder
+        recordingTempFile = tempFile
+        recordingStartMillis = System.currentTimeMillis()
+        isRecording = true
+        recordBlinkOn = true
+        showRecordingBadge()
+        mainHandler.removeCallbacks(recordingTimerRunnable)
+        mainHandler.postDelayed(recordingTimerRunnable, 500L)
+        updateRecordButtonStyle()
+        Toast.makeText(this, "Grabando clip (tocá el indicador para detener)", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun stopScreenRecording(saveClip: Boolean) {
+        if (!isRecording && mediaRecorder == null && recordProjection == null) return
+        isRecording = false
+        mainHandler.removeCallbacks(recordingTimerRunnable)
+        hideRecordingBadge()
+        updateRecordButtonStyle()
+
+        val recorder = mediaRecorder
+        mediaRecorder = null
+        val display = recordVirtualDisplay
+        recordVirtualDisplay = null
+        val projection = recordProjection
+        recordProjection = null
+        val tempFile = recordingTempFile
+        recordingTempFile = null
+
+        val stopOk = runCatching {
+            recorder?.stop()
+            true
+        }.getOrDefault(false)
+        runCatching { recorder?.reset() }
+        runCatching { recorder?.release() }
+        runCatching { display?.release() }
+        runCatching { projection?.stop() }
+        stopForegroundSafely()
+
+        if (saveClip && stopOk && tempFile != null && tempFile.exists() && tempFile.length() > 1024L) {
+            Thread {
+                val savedUri = saveVideoToGallery(tempFile)
+                runCatching { tempFile.delete() }
+                mainHandler.post {
+                    if (savedUri != null) {
+                        postClipSavedNotification()
+                        Toast.makeText(
+                            this@GameTurboOverlayService,
+                            "Clip guardado en Movies/ArcadeHub",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        Toast.makeText(
+                            this@GameTurboOverlayService,
+                            "No se pudo guardar el clip",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }.start()
+        } else {
+            runCatching { tempFile?.delete() }
+            if (saveClip) {
+                Toast.makeText(this, "Clip muy corto o sin video", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun saveVideoToGallery(tempFile: File): Uri? {
+        val filename = "ArcadeHub_Clip_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4"
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, filename)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/ArcadeHub")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return null
+        return runCatching {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                FileInputStream(tempFile).use { input ->
+                    input.copyTo(out)
+                }
+                out.flush()
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                contentResolver.update(uri, done, null, null)
+            }
+            uri
+        }.getOrNull()
+    }
+
+    private fun showRecordingBadge() {
+        val wm = windowManager ?: return
+        if (recordingBadgeView != null) return
+        val badge = TextView(this).apply {
+            text = "● REC 00:00"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#DC2626"))
+                setStroke(dp(1), Color.parseColor("#FCA5A5"))
+            }
+            setOnClickListener { stopScreenRecording(saveClip = true) }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(16)
+            y = dp(42)
+        }
+        recordingBadgeView = badge
+        runCatching { wm.addView(badge, params) }
+    }
+
+    private fun hideRecordingBadge() {
+        recordingBadgeView?.let { view ->
+            runCatching { windowManager?.removeView(view) }
+        }
+        recordingBadgeView = null
+    }
+
+    private fun updateRecordButtonStyle() {
+        recordBtn?.apply {
+            text = if (isRecording) "Detener REC" else "Grabar clip"
+            background = roundedBg(if (isRecording) "#DC2626" else "#E11D48", dp(8))
+        }
+    }
+
+    private fun toggleGamerAudio() {
+        if (gamerAudioEnabled) {
+            releaseAudioEffects()
+            gamerAudioEnabled = false
+            Toast.makeText(this, "Audio Gamer desactivado", Toast.LENGTH_SHORT).show()
+        } else {
+            val applied = runCatching {
+                val bb = BassBoost(0, 0).apply {
+                    if (strengthSupported) setStrength(850.toShort())
+                    enabled = true
+                }
+                val eq = Equalizer(0, 0).apply {
+                    val range = bandLevelRange
+                    val minLv = range[0].toInt()
+                    val maxLv = range[1].toInt()
+                    val bands = numberOfBands.toInt()
+                    for (i in 0 until bands) {
+                        val target = when {
+                            i == 0 -> (maxLv * 0.65f).toInt()
+                            i == 1 -> (maxLv * 0.35f).toInt()
+                            i == bands - 1 -> (maxLv * 0.55f).toInt()
+                            else -> 0
+                        }.coerceIn(minLv, maxLv)
+                        setBandLevel(i.toShort(), target.toShort())
+                    }
+                    enabled = true
+                }
+                bassBoost = bb
+                equalizer = eq
+                true
+            }.getOrElse {
+                releaseAudioEffects()
+                Toast.makeText(
+                    this,
+                    "Audio global no disponible en este dispositivo",
+                    Toast.LENGTH_SHORT
+                ).show()
+                false
+            }
+            gamerAudioEnabled = applied
+            if (applied) {
+                Toast.makeText(this, "Audio Gamer (Bass Boost) activo", Toast.LENGTH_SHORT).show()
+            }
+        }
+        audioBoostBtn?.apply {
+            text = if (gamerAudioEnabled) "Audio Gamer (Bass Boost): ON" else "Audio Gamer (Bass Boost): OFF"
+            background = roundedBg(if (gamerAudioEnabled) "#059669" else "#1E293B", dp(8))
+        }
+    }
+
+    private fun releaseAudioEffects() {
+        runCatching { bassBoost?.enabled = false }
+        runCatching { bassBoost?.release() }
+        bassBoost = null
+        runCatching { equalizer?.enabled = false }
+        runCatching { equalizer?.release() }
+        equalizer = null
+    }
+
+    private fun buildForegroundNotification(text: String): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_SCREENSHOTS)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Game Turbo")
+            .setContentText(text)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun postClipSavedNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_SCREENSHOTS)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notif = builder
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Clip guardado")
+            .setContentText("Guardado en Movies/ArcadeHub")
+            .setAutoCancel(true)
+            .build()
+        runCatching { nm.notify(NOTIF_ID_CLIP_SAVED, notif) }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun showTouchLockShield() {
         val wm = windowManager ?: return
@@ -1339,6 +1770,9 @@ class GameTurboOverlayService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(sessionAlarmRunnable)
+        mainHandler.removeCallbacks(recordingTimerRunnable)
+        stopScreenRecording(saveClip = false)
+        releaseAudioEffects()
         releaseProjection()
         hideTouchLockShield()
         hidePanel()

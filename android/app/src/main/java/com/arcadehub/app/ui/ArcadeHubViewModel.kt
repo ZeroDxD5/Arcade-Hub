@@ -12,8 +12,10 @@ import com.arcadehub.app.data.InstalledGamesManager
 import com.arcadehub.app.data.LayoutStyle
 import com.arcadehub.app.data.PerformanceProfile
 import com.arcadehub.app.data.PreferencesRepository
+import com.arcadehub.app.data.RomShortcut
 import com.arcadehub.app.data.SortOrder
 import com.arcadehub.app.data.ThemeMode
+import com.arcadehub.app.data.WallpaperMode
 import com.arcadehub.app.export.PdfCatalogExporter
 import com.arcadehub.app.export.WhatsAppShareHelper
 import com.arcadehub.app.turbo.DeviceTelemetry
@@ -23,6 +25,8 @@ import com.arcadehub.app.updater.AppUpdater
 import com.arcadehub.app.updater.UpdateCheckResult
 import com.arcadehub.app.utils.ConsoleAudioHelper
 import com.arcadehub.app.utils.CoverStorageHelper
+import com.arcadehub.app.widget.ArcadeHubWidgetProvider
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -273,6 +277,7 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearCustomCover(packageName: String) {
         val oldPath = _uiState.value.preferences.customCoverPaths[packageName]
+            ?: _uiState.value.allApps.firstOrNull { it.packageName == packageName }?.customCoverPath
         CoverStorageHelper.deleteCoverFile(oldPath)
         _uiState.value = _uiState.value.copy(
             preferences = _uiState.value.preferences.copy(
@@ -283,7 +288,133 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
             },
             statusMessage = "Ícono original restaurado."
         )
-        viewModelScope.launch { prefsRepo.setCustomCoverPath(packageName, null) }
+        viewModelScope.launch {
+            prefsRepo.setCustomCoverPath(packageName, null)
+            if (packageName.startsWith("rom:")) {
+                prefsRepo.updateRomShortcutCover(packageName.removePrefix("rom:"), null)
+            }
+            ArcadeHubWidgetProvider.updateAllWidgets(getApplication())
+        }
+    }
+
+    fun isEmulatorApp(item: InstalledAppItem): Boolean =
+        !item.isRomShortcut && gamesManager.isEmulatorApp(item.label, item.packageName)
+
+    fun addRomShortcut(
+        name: String,
+        romUri: Uri,
+        emulatorPackage: String,
+        coverUri: Uri?
+    ) {
+        val app = getApplication<Application>()
+        val cleanedName = name.trim().ifBlank { "Juego ROM" }
+        val id = UUID.randomUUID().toString()
+        viewModelScope.launch {
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(
+                    romUri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val coverPath = coverUri?.let {
+                CoverStorageHelper.saveCustomCover(app, "rom_$id", it)
+            }
+            val shortcut = RomShortcut(
+                id = id,
+                name = cleanedName,
+                uriString = romUri.toString(),
+                emulatorPackage = emulatorPackage,
+                coverPath = coverPath
+            )
+            prefsRepo.addRomShortcut(shortcut)
+            ArcadeHubWidgetProvider.updateAllWidgets(app)
+            _uiState.value = _uiState.value.copy(
+                statusMessage = "ROM \"$cleanedName\" agregada a Emuladores."
+            )
+        }
+    }
+
+    fun removeRomShortcut(packageKey: String) {
+        if (!packageKey.startsWith("rom:")) return
+        val id = packageKey.removePrefix("rom:")
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val removed = prefsRepo.removeRomShortcut(id)
+            CoverStorageHelper.deleteCoverFile(removed?.coverPath)
+            val customCover = _uiState.value.preferences.customCoverPaths[packageKey]
+            CoverStorageHelper.deleteCoverFile(customCover)
+            prefsRepo.setCustomCoverPath(packageKey, null)
+            ArcadeHubWidgetProvider.updateAllWidgets(app)
+            _uiState.value = _uiState.value.copy(
+                statusMessage = "Acceso directo ROM eliminado."
+            )
+        }
+    }
+
+    fun setWallpaperMode(mode: WallpaperMode) {
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(wallpaperMode = mode)
+        )
+        viewModelScope.launch { prefsRepo.setWallpaperMode(mode) }
+    }
+
+    fun setCustomWallpaper(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val savedPath = CoverStorageHelper.saveCustomWallpaper(app, uri)
+            if (savedPath != null) {
+                prefsRepo.setCustomWallpaperPath(savedPath)
+                prefsRepo.setWallpaperMode(WallpaperMode.CUSTOM_IMAGE)
+                _uiState.value = _uiState.value.copy(
+                    preferences = _uiState.value.preferences.copy(
+                        customWallpaperPath = savedPath,
+                        wallpaperMode = WallpaperMode.CUSTOM_IMAGE
+                    ),
+                    statusMessage = "Fondo personalizado aplicado."
+                )
+            } else {
+                _uiState.value = _uiState.value.copy(statusMessage = "No se pudo cargar la imagen de fondo.")
+            }
+        }
+    }
+
+    fun clearCustomWallpaper() {
+        val oldPath = _uiState.value.preferences.customWallpaperPath
+        CoverStorageHelper.deleteCoverFile(oldPath)
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(
+                customWallpaperPath = null,
+                wallpaperMode = WallpaperMode.DEFAULT
+            ),
+            statusMessage = "Fondo restaurado."
+        )
+        viewModelScope.launch {
+            prefsRepo.setCustomWallpaperPath(null)
+            prefsRepo.setWallpaperMode(WallpaperMode.DEFAULT)
+        }
+    }
+
+    fun setWallpaperOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(0.1f, 1f)
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(wallpaperOpacity = clamped)
+        )
+        viewModelScope.launch { prefsRepo.setWallpaperOpacity(clamped) }
+    }
+
+    fun setWallpaperBlurDp(blurDp: Float) {
+        val clamped = blurDp.coerceIn(0f, 24f)
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(wallpaperBlurDp = clamped)
+        )
+        viewModelScope.launch { prefsRepo.setWallpaperBlurDp(clamped) }
+    }
+
+    fun setAmbilightEnabled(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(ambilightEnabled = enabled)
+        )
+        viewModelScope.launch { prefsRepo.setAmbilightEnabled(enabled) }
     }
 
     fun recordReturnedSessionIfAny() {
@@ -322,7 +453,10 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                 if (item.packageName == packageName) item.copy(isFavorite = !item.isFavorite) else item
             }
         )
-        viewModelScope.launch { prefsRepo.toggleFavorite(packageName) }
+        viewModelScope.launch {
+            prefsRepo.toggleFavorite(packageName)
+            ArcadeHubWidgetProvider.updateAllWidgets(getApplication())
+        }
     }
 
     fun setPackageInLibrary(packageName: String, include: Boolean) {
@@ -331,7 +465,10 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                 if (item.packageName == packageName) item.copy(isInLibrary = include) else item
             }
         )
-        viewModelScope.launch { prefsRepo.setPackageInLibrary(packageName, include) }
+        viewModelScope.launch {
+            prefsRepo.setPackageInLibrary(packageName, include)
+            ArcadeHubWidgetProvider.updateAllWidgets(getApplication())
+        }
     }
 
     fun setCategory(packageName: String, category: GameCategory) {
@@ -419,13 +556,27 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
                 optimizingProfileLabel = null
             )
 
-            val launched = gamesManager.launchApp(packageName)
+            val launched = if (
+                target?.isRomShortcut == true &&
+                !target.romUri.isNullOrBlank() &&
+                !target.emulatorPackage.isNullOrBlank()
+            ) {
+                gamesManager.launchRom(target.romUri, target.emulatorPackage)
+            } else {
+                gamesManager.launchApp(packageName)
+            }
             if (launched) {
                 pendingLaunchPackage = packageName
                 pendingLaunchTimeMillis = System.currentTimeMillis()
                 prefsRepo.recordLaunch(packageName, estimatedMinutes = 0)
+                ArcadeHubWidgetProvider.updateAllWidgets(app)
             } else {
-                _uiState.value = _uiState.value.copy(statusMessage = "No se pudo iniciar la aplicación.")
+                val errMsg = if (target?.isRomShortcut == true) {
+                    "El emulador no pudo abrir la ROM/ISO. Verificá que siga existiendo."
+                } else {
+                    "No se pudo iniciar la aplicación."
+                }
+                _uiState.value = _uiState.value.copy(statusMessage = errMsg)
             }
         }
     }

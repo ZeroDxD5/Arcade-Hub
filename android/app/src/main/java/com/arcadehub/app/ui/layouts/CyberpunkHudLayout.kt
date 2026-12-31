@@ -62,6 +62,7 @@ fun CyberpunkHudLayout(
     games: List<InstalledAppItem>,
     isLandscape: Boolean = false,
     focusedIndex: Int = 0,
+    hasCustomBackdrop: Boolean = false,
     headerContent: (@Composable () -> Unit)? = null,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onLaunch: (InstalledAppItem) -> Unit,
@@ -70,7 +71,11 @@ fun CyberpunkHudLayout(
 ) {
     if (games.isEmpty()) {
         if (headerContent != null) {
-            LazyColumn(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (hasCustomBackdrop) Color.Black.copy(alpha = 0.42f) else Color.Black)
+            ) {
                 item { headerContent() }
             }
         }
@@ -101,7 +106,7 @@ fun CyberpunkHudLayout(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF000000))
+            .background(if (hasCustomBackdrop) Color.Black.copy(alpha = 0.42f) else Color(0xFF000000))
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val step = 34.dp.toPx()

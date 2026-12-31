@@ -61,6 +61,7 @@ fun PhysicalShelfLayout(
     favoritesOnly: Boolean,
     isDark: Boolean,
     isLandscape: Boolean = false,
+    hasCustomBackdrop: Boolean = false,
     headerContent: (@Composable () -> Unit)? = null,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onLaunch: (InstalledAppItem) -> Unit,
@@ -72,7 +73,8 @@ fun PhysicalShelfLayout(
     val haptics = LocalHapticFeedback.current
     val columns = if (isLandscape) 5 else 3
     val rows = remember(games, columns) { games.chunked(columns) }
-    val wallColor = if (isDark) Color(0xFF14110F) else Color(0xFFDCD8D2)
+    val rawWallColor = if (isDark) Color(0xFF14110F) else Color(0xFFDCD8D2)
+    val wallColor = if (hasCustomBackdrop) rawWallColor.copy(alpha = 0.36f) else rawWallColor
     val shelfTopColor = if (isDark) Color(0xFF473326) else Color(0xFF9EA5B0)
     val shelfFrontColor = if (isDark) Color(0xFF2B1D15) else Color(0xFF6B7280)
     val shelfHighlight = if (isDark) Color(0xFF6C4F3B) else Color(0xFFC5CBD4)
