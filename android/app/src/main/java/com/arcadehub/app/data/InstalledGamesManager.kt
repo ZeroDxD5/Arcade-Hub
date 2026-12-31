@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import com.arcadehub.app.stats.UsageStatsHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -29,6 +30,7 @@ class InstalledGamesManager(private val context: Context) {
             }
 
             val ownPackage = context.packageName
+            val systemUsageMinutes = UsageStatsHelper.queryForegroundMinutes(context)
 
             resolved
                 .mapNotNull { it.activityInfo?.applicationInfo }
@@ -54,18 +56,25 @@ class InstalledGamesManager(private val context: Context) {
                         else -> detectedGame
                     }
 
+                    val assignedFolders = prefs.gameFolders[packageName] ?: setOf(defaultFolderFor(category))
+                    val localMins = prefs.playMinutes[packageName] ?: 0
+                    val systemMins = systemUsageMinutes[packageName] ?: 0
+                    val mergedMinutes = maxOf(localMins, systemMins)
+
                     InstalledAppItem(
                         packageName = packageName,
                         label = label,
                         versionName = versionName,
                         isDetectedGame = detectedGame,
                         icon = runCatching { pm.getApplicationIcon(appInfo) }.getOrNull(),
+                        customCoverPath = prefs.customCoverPaths[packageName],
                         isFavorite = prefs.favoritePackages.contains(packageName),
                         isInLibrary = isInLibrary,
                         category = category,
+                        folders = assignedFolders,
                         performanceProfile = prefs.gameProfiles[packageName] ?: prefs.defaultProfile,
                         launchCount = prefs.launchCounts[packageName] ?: 0,
-                        totalMinutesPlayed = prefs.playMinutes[packageName] ?: 0,
+                        totalMinutesPlayed = mergedMinutes,
                         lastLaunchedMillis = prefs.lastLaunched[packageName]
                     )
                 }
@@ -94,20 +103,29 @@ class InstalledGamesManager(private val context: Context) {
             return true
         }
         val pkg = info.packageName.lowercase()
-        val keywords = listOf("game", "games", "gaming", "arcade", "play.", "chess", "racing", "soccer", "craft")
+        val keywords = listOf("game", "games", "gaming", "arcade", "play.", "chess", "racing", "soccer", "craft", "ppsspp", "retroarch", "aether", "dolphin", "citra", "drastic")
         return keywords.any { pkg.contains(it) }
     }
 
     private fun inferCategory(label: String, packageName: String): GameCategory {
         val haystack = "$label $packageName".lowercase()
         return when {
+            listOf("ppsspp", "retroarch", "dolphin", "citra", "aether", "drastic", "duckstation", "emulator", "emu").any { haystack.contains(it) } -> GameCategory.EMULADORES
             listOf("race", "racing", "drift", "asphalt", "kart").any { haystack.contains(it) } -> GameCategory.CARRERAS
             listOf("fc", "fifa", "football", "soccer", "nba", "sport").any { haystack.contains(it) } -> GameCategory.DEPORTES
             listOf("chess", "tactic", "clash", "strategy", "civilization").any { haystack.contains(it) } -> GameCategory.ESTRATEGIA
             listOf("rpg", "genshin", "honkai", "diablo", "quest").any { haystack.contains(it) } -> GameCategory.RPG
             listOf("call of duty", "pubg", "brawl", "strike", "shooter", "action").any { haystack.contains(it) } -> GameCategory.ACCION
             listOf("adventure", "minecraft", "terraria", "hollow", "zelda").any { haystack.contains(it) } -> GameCategory.AVENTURA
+            listOf("indie", "balatro", "stardew", "celeste", "vampire").any { haystack.contains(it) } -> GameCategory.INDIE
             else -> GameCategory.OTRO
         }
+    }
+
+    private fun defaultFolderFor(category: GameCategory): String = when (category) {
+        GameCategory.EMULADORES -> "Emuladores"
+        GameCategory.ACCION, GameCategory.CARRERAS, GameCategory.DEPORTES -> "Acción"
+        GameCategory.INDIE, GameCategory.AVENTURA -> "Indie"
+        else -> "Otros"
     }
 }

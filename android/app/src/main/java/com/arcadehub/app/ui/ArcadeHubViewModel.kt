@@ -1,9 +1,11 @@
 package com.arcadehub.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.arcadehub.app.data.ArcadePreferences
+import com.arcadehub.app.data.DEFAULT_CONSOLE_FOLDERS
 import com.arcadehub.app.data.GameCategory
 import com.arcadehub.app.data.InstalledAppItem
 import com.arcadehub.app.data.InstalledGamesManager
@@ -18,6 +20,8 @@ import com.arcadehub.app.turbo.DeviceTelemetrySnapshot
 import com.arcadehub.app.turbo.GameTurboOverlayService
 import com.arcadehub.app.updater.AppUpdater
 import com.arcadehub.app.updater.UpdateCheckResult
+import com.arcadehub.app.utils.ConsoleAudioHelper
+import com.arcadehub.app.utils.CoverStorageHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +38,7 @@ data class ArcadeUiState(
     val isBoostingRam: Boolean = false,
     val searchQuery: String = "",
     val favoritesOnly: Boolean = false,
+    val selectedFolder: String = "Todos",
     val selectedCategory: GameCategory? = null,
     val isLoading: Boolean = true,
     val updateCheckResult: UpdateCheckResult? = null,
@@ -48,6 +53,9 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
     private val prefsRepo = PreferencesRepository(application)
     private val gamesManager = InstalledGamesManager(application)
     private val pdfExporter = PdfCatalogExporter(application)
+
+    private var pendingLaunchPackage: String? = null
+    private var pendingLaunchTimeMillis: Long = 0L
 
     private val _uiState = MutableStateFlow(
         ArcadeUiState(telemetry = DeviceTelemetry.readSnapshot(application))
@@ -138,6 +146,118 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { prefsRepo.setGameTurboEnabled(enabled) }
     }
 
+    fun toggleSoundEffects() {
+        val next = !_uiState.value.preferences.soundEffectsEnabled
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(soundEffectsEnabled = next),
+            statusMessage = if (next) "Sonidos de consola activados." else "Sonidos silenciados."
+        )
+        if (next) ConsoleAudioHelper.playSelect(true)
+        viewModelScope.launch { prefsRepo.setSoundEffectsEnabled(next) }
+    }
+
+    fun toggleLandscapeLock() {
+        val next = !_uiState.value.preferences.landscapeLocked
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(landscapeLocked = next),
+            statusMessage = if (next) "Modo horizontal bloqueado." else "Rotación automática restaurada."
+        )
+        ConsoleAudioHelper.playSelect(_uiState.value.preferences.soundEffectsEnabled)
+        viewModelScope.launch { prefsRepo.setLandscapeLocked(next) }
+    }
+
+    fun playNavSound() {
+        ConsoleAudioHelper.playNavigate(_uiState.value.preferences.soundEffectsEnabled)
+    }
+
+    fun playSelectSound() {
+        ConsoleAudioHelper.playSelect(_uiState.value.preferences.soundEffectsEnabled)
+    }
+
+    fun selectFolder(folder: String) {
+        ConsoleAudioHelper.playNavigate(_uiState.value.preferences.soundEffectsEnabled)
+        _uiState.value = _uiState.value.copy(selectedFolder = folder)
+    }
+
+    fun createCustomFolder(name: String) {
+        val cleaned = name.trim()
+        if (cleaned.isEmpty()) return
+        if (DEFAULT_CONSOLE_FOLDERS.any { it.equals(cleaned, ignoreCase = true) }) {
+            _uiState.value = _uiState.value.copy(statusMessage = "Esa carpeta ya existe.")
+            return
+        }
+        val updated = _uiState.value.preferences.customFolders + cleaned
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(customFolders = updated),
+            selectedFolder = cleaned,
+            statusMessage = "Carpeta \"$cleaned\" creada."
+        )
+        viewModelScope.launch { prefsRepo.addCustomFolder(cleaned) }
+    }
+
+    fun toggleGameFolder(packageName: String, folder: String) {
+        val currentMap = _uiState.value.preferences.gameFolders.toMutableMap()
+        val currentSet = (currentMap[packageName] ?: emptySet()).toMutableSet()
+        if (!currentSet.add(folder)) currentSet.remove(folder)
+        currentMap[packageName] = currentSet
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(gameFolders = currentMap),
+            allApps = _uiState.value.allApps.map { item ->
+                if (item.packageName == packageName) item.copy(folders = currentSet) else item
+            }
+        )
+        viewModelScope.launch { prefsRepo.toggleGameFolder(packageName, folder) }
+    }
+
+    fun setCustomCover(packageName: String, uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val savedPath = CoverStorageHelper.saveCustomCover(app, packageName, uri)
+            if (savedPath != null) {
+                prefsRepo.setCustomCoverPath(packageName, savedPath)
+                _uiState.value = _uiState.value.copy(
+                    preferences = _uiState.value.preferences.copy(
+                        customCoverPaths = _uiState.value.preferences.customCoverPaths + (packageName to savedPath)
+                    ),
+                    allApps = _uiState.value.allApps.map { item ->
+                        if (item.packageName == packageName) item.copy(customCoverPath = savedPath) else item
+                    },
+                    statusMessage = "Carátula actualizada."
+                )
+            } else {
+                _uiState.value = _uiState.value.copy(statusMessage = "No se pudo cargar la imagen.")
+            }
+        }
+    }
+
+    fun clearCustomCover(packageName: String) {
+        val oldPath = _uiState.value.preferences.customCoverPaths[packageName]
+        CoverStorageHelper.deleteCoverFile(oldPath)
+        _uiState.value = _uiState.value.copy(
+            preferences = _uiState.value.preferences.copy(
+                customCoverPaths = _uiState.value.preferences.customCoverPaths - packageName
+            ),
+            allApps = _uiState.value.allApps.map { item ->
+                if (item.packageName == packageName) item.copy(customCoverPath = null) else item
+            },
+            statusMessage = "Ícono original restaurado."
+        )
+        viewModelScope.launch { prefsRepo.setCustomCoverPath(packageName, null) }
+    }
+
+    fun recordReturnedSessionIfAny() {
+        val pkg = pendingLaunchPackage ?: return
+        val startedAt = pendingLaunchTimeMillis
+        pendingLaunchPackage = null
+        pendingLaunchTimeMillis = 0L
+        val elapsedMin = ((System.currentTimeMillis() - startedAt) / 60_000L).toInt()
+        if (elapsedMin >= 1) {
+            viewModelScope.launch {
+                prefsRepo.addPlayMinutes(pkg, elapsedMin)
+            }
+        }
+    }
+
     fun updateSearch(query: String) {
         _uiState.value = _uiState.value.copy(searchQuery = query)
     }
@@ -147,6 +267,7 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleFavoritesOnly() {
+        ConsoleAudioHelper.playSelect(_uiState.value.preferences.soundEffectsEnabled)
         _uiState.value = _uiState.value.copy(favoritesOnly = !_uiState.value.favoritesOnly)
     }
 
@@ -177,6 +298,7 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setLayoutStyle(style: LayoutStyle) {
+        ConsoleAudioHelper.playSelect(_uiState.value.preferences.soundEffectsEnabled)
         _uiState.value = _uiState.value.copy(
             preferences = _uiState.value.preferences.copy(layoutStyle = style)
         )
@@ -212,6 +334,8 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
         val profile = target?.performanceProfile ?: _uiState.value.preferences.defaultProfile
         val turboEnabled = _uiState.value.preferences.gameTurboEnabled
 
+        ConsoleAudioHelper.playLaunch(_uiState.value.preferences.soundEffectsEnabled)
+
         viewModelScope.launch {
             val brightnessTarget = when (profile) {
                 PerformanceProfile.BATTERY_SAVER -> 0.30f
@@ -243,7 +367,9 @@ class ArcadeHubViewModel(application: Application) : AndroidViewModel(applicatio
 
             val launched = gamesManager.launchApp(packageName)
             if (launched) {
-                prefsRepo.recordLaunch(packageName, estimatedMinutes = 15)
+                pendingLaunchPackage = packageName
+                pendingLaunchTimeMillis = System.currentTimeMillis()
+                prefsRepo.recordLaunch(packageName, estimatedMinutes = 0)
             } else {
                 _uiState.value = _uiState.value.copy(statusMessage = "No se pudo iniciar la aplicación.")
             }

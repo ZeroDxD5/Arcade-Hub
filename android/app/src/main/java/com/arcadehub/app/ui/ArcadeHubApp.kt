@@ -1,8 +1,13 @@
 package com.arcadehub.app.ui
 
+import android.content.res.Configuration
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,30 +23,45 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.ScreenLockLandscape
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -55,14 +75,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -70,10 +102,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arcadehub.app.BuildConfig
+import com.arcadehub.app.data.DEFAULT_CONSOLE_FOLDERS
 import com.arcadehub.app.data.InstalledAppItem
 import com.arcadehub.app.data.LayoutStyle
 import com.arcadehub.app.data.PerformanceProfile
 import com.arcadehub.app.data.ThemeMode
+import com.arcadehub.app.stats.UsageStatsHelper
 import com.arcadehub.app.ui.components.GamingTelemetryBar
 import com.arcadehub.app.ui.layouts.AppIconImage
 import com.arcadehub.app.ui.layouts.BentoDashboardLayout
@@ -89,7 +123,12 @@ import kotlinx.coroutines.delay
 @Composable
 fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val haptics = LocalHapticFeedback.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val snackbarHostState = remember { SnackbarHostState() }
+    val rootFocusRequester = remember { FocusRequester() }
 
     // Estado inmediato en memoria para cambio instantáneo entre los 4 diseños sin lag
     var instantLayoutStyle by remember { mutableStateOf(state.preferences.layoutStyle) }
@@ -99,6 +138,7 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
 
     // Actualización de telemetría real en vivo cada 2 segundos
     LaunchedEffect(Unit) {
+        runCatching { rootFocusRequester.requestFocus() }
         while (true) {
             viewModel.refreshTelemetry()
             delay(2000L)
@@ -108,18 +148,37 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     var showStylePicker by remember { mutableStateOf(false) }
     var showAddGameDialog by remember { mutableStateOf(false) }
     var showProfilesDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var contextMenuPackage by remember { mutableStateOf<String?>(null) }
+    var coverTargetPackage by remember { mutableStateOf<String?>(null) }
+    var focusedGameIndex by remember { mutableIntStateOf(0) }
+
+    val coverPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        val targetPkg = coverTargetPackage
+        coverTargetPackage = null
+        if (uri != null && targetPkg != null) {
+            viewModel.setCustomCover(targetPkg, uri)
+        }
+    }
 
     val availableUpdate = state.updateCheckResult as? UpdateCheckResult.Available
 
-    // Caché en memoria de íconos + color dominante
+    // Caché en memoria de íconos/carátulas + color dominante (clave incluye ruta de carátula)
     val iconCache = remember { mutableMapOf<String, CachedIconAsset>() }
     fun getCachedIcon(item: InstalledAppItem): CachedIconAsset? {
-        iconCache[item.packageName]?.let { return it }
-        val drawable = item.icon ?: return null
-        val asset = buildIconAsset(drawable)
-        iconCache[item.packageName] = asset
+        val cacheKey = "${item.packageName}|${item.customCoverPath.orEmpty()}"
+        iconCache[cacheKey]?.let { return it }
+        val asset = buildIconAsset(item.icon, item.customCoverPath) ?: return null
+        iconCache[cacheKey] = asset
         return asset
+    }
+
+    val allFolders = remember(state.preferences.customFolders) {
+        DEFAULT_CONSOLE_FOLDERS + state.preferences.customFolders.sorted()
     }
 
     val libraryGames = remember(state.allApps) {
@@ -130,17 +189,29 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         libraryGames,
         state.searchQuery,
         state.favoritesOnly,
+        state.selectedFolder,
         state.selectedCategory
     ) {
         val q = state.searchQuery.trim().lowercase()
         libraryGames.filter { app ->
             if (state.favoritesOnly && !app.isFavorite) return@filter false
+            if (state.selectedFolder != "Todos" && state.selectedFolder !in app.folders) {
+                return@filter false
+            }
             if (state.selectedCategory != null && app.category != state.selectedCategory) return@filter false
             if (q.isNotEmpty() &&
                 !app.label.lowercase().contains(q) &&
                 !app.packageName.lowercase().contains(q)
             ) return@filter false
             true
+        }
+    }
+
+    LaunchedEffect(filteredGames.size) {
+        if (filteredGames.isEmpty()) {
+            focusedGameIndex = 0
+        } else if (focusedGameIndex > filteredGames.lastIndex) {
+            focusedGameIndex = filteredGames.lastIndex
         }
     }
 
@@ -163,11 +234,54 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
     }
     val topBarContentColor = if (isCyber) Color(0xFF00F0FF) else MaterialTheme.colorScheme.onBackground
 
+    val anyDialogOpen = showStylePicker || showAddGameDialog || showProfilesDialog ||
+        showSettingsDialog || showNewFolderDialog || showUpdateDialog || contextMenuPackage != null
+
     Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (anyDialogOpen || event.type != KeyEventType.KeyDown || filteredGames.isEmpty()) {
+                    return@onPreviewKeyEvent false
+                }
+                when (event.key) {
+                    Key.DirectionRight, Key.DirectionDown -> {
+                        focusedGameIndex = (focusedGameIndex + 1).coerceAtMost(filteredGames.lastIndex)
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.playNavSound()
+                        true
+                    }
+                    Key.DirectionLeft, Key.DirectionUp -> {
+                        focusedGameIndex = (focusedGameIndex - 1).coerceAtLeast(0)
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.playNavSound()
+                        true
+                    }
+                    Key.ButtonA, Key.Enter, Key.DirectionCenter -> {
+                        val selected = filteredGames.getOrNull(focusedGameIndex) ?: return@onPreviewKeyEvent false
+                        viewModel.launchApp(selected.packageName)
+                        true
+                    }
+                    Key.ButtonB -> {
+                        if (state.favoritesOnly) {
+                            viewModel.setFavoritesOnly(false)
+                            true
+                        } else if (state.selectedFolder != "Todos") {
+                            viewModel.selectFolder("Todos")
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = if (isCyber) Color.Black else MaterialTheme.colorScheme.background,
         topBar = {
-            // Cabecera limpia: solo título "Arcade Hub" + Cambiar Diseño + Tema + Recargar (sin subtítulo ni PDF)
+            // Cabecera limpia: solo título "Arcade Hub" + Actualizaciones + Diseño + Tema + Recargar (sin subtítulo ni PDF)
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = topBarContainerColor,
@@ -220,7 +334,6 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Banner visible cuando existe una versión más nueva en GitHub Releases
             if (availableUpdate != null && !state.updateBannerDismissed) {
                 UpdateAvailableBanner(
                     tagName = availableUpdate.release.tagName,
@@ -239,7 +352,7 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 )
             }
 
-            // Barra compacta de telemetría en vivo estilo Samsung Gaming Hub
+            // Barra de telemetría en vivo estilo Samsung Gaming Hub con alerta de temperatura
             GamingTelemetryBar(
                 snapshot = state.telemetry,
                 activeProfile = state.preferences.defaultProfile,
@@ -252,52 +365,151 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                 onToggleGameTurbo = viewModel::setGameTurboEnabled
             )
 
-            // Barra de acciones rápidas (en Estantería vive en su dock flotante inferior)
-            if (instantLayoutStyle != LayoutStyle.PHYSICAL_SHELF) {
+            // Controles rápidos de consola (Favoritos, Sonido, Rotación horizontal, Ajustes, + Agregar juego)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    FilterChip(
-                        selected = state.favoritesOnly,
-                        onClick = viewModel::toggleFavoritesOnly,
-                        leadingIcon = if (state.favoritesOnly) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Favorite,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                    if (instantLayoutStyle != LayoutStyle.PHYSICAL_SHELF) {
+                        FilterChip(
+                            selected = state.favoritesOnly,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.toggleFavoritesOnly()
+                            },
+                            leadingIcon = if (state.favoritesOnly) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Favorite,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
+                            label = {
+                                Text(
+                                    text = "Favoritos",
+                                    fontSize = 12.sp,
+                                    fontFamily = if (isCyber) FontFamily.Monospace else FontFamily.Default
                                 )
                             }
-                        } else null,
-                        label = {
-                            Text(
-                                text = "Favoritos",
-                                fontFamily = if (isCyber) FontFamily.Monospace else FontFamily.Default
-                            )
-                        }
-                    )
+                        )
+                    }
 
+                    IconButton(onClick = viewModel::toggleSoundEffects) {
+                        Icon(
+                            imageVector = if (state.preferences.soundEffectsEnabled) {
+                                Icons.Default.VolumeUp
+                            } else {
+                                Icons.Default.VolumeOff
+                            },
+                            contentDescription = "Sonidos de consola",
+                            tint = if (state.preferences.soundEffectsEnabled) {
+                                if (isCyber) Color(0xFF00F0FF) else MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+
+                    IconButton(onClick = viewModel::toggleLandscapeLock) {
+                        Icon(
+                            imageVector = if (state.preferences.landscapeLocked) {
+                                Icons.Default.ScreenLockLandscape
+                            } else {
+                                Icons.Default.ScreenRotation
+                            },
+                            contentDescription = "Bloqueo horizontal",
+                            tint = if (state.preferences.landscapeLocked) {
+                                if (isCyber) Color(0xFF00F0FF) else MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+
+                    IconButton(onClick = { showSettingsDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Ajustes rápidos",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (instantLayoutStyle != LayoutStyle.PHYSICAL_SHELF) {
                     Button(
                         onClick = { showAddGameDialog = true },
                         shape = RoundedCornerShape(if (isCyber) 4.dp else 12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Agregar juego",
                             maxLines = 1,
+                            fontSize = 12.sp,
                             fontFamily = if (isCyber) FontFamily.Monospace else FontFamily.Default
                         )
                     }
+                }
+            }
+
+            // Pestañas rápidas horizontales de carpetas / género + botón "+" para crear carpeta
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                allFolders.forEach { folder ->
+                    val selected = state.selectedFolder == folder
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.selectFolder(folder)
+                        },
+                        label = {
+                            Text(
+                                text = folder,
+                                fontSize = 11.sp,
+                                fontFamily = if (isCyber) FontFamily.Monospace else FontFamily.Default
+                            )
+                        }
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isCyber) Color(0xFF0A1B26) else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isCyber) Color(0x6600F0FF) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier.clickable { showNewFolderDialog = true }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CreateNewFolder,
+                        contentDescription = "Nueva carpeta",
+                        tint = if (isCyber) Color(0xFF00F0FF) else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .size(18.dp)
+                    )
                 }
             }
 
@@ -312,22 +524,32 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                     LayoutStyle.SWITCH_CONSOLE -> {
                         SwitchConsoleLayout(
                             games = filteredGames,
+                            isLandscape = isLandscape,
+                            focusedIndex = focusedGameIndex,
                             getIconAsset = ::getCachedIcon,
-                            onLaunch = { viewModel.launchApp(it.packageName) }
+                            onLaunch = { viewModel.launchApp(it.packageName) },
+                            onLongPress = { contextMenuPackage = it.packageName },
+                            onFocusedIndexChanged = { focusedGameIndex = it }
                         )
                     }
                     LayoutStyle.CYBERPUNK_HUD -> {
                         CyberpunkHudLayout(
                             games = filteredGames,
+                            isLandscape = isLandscape,
+                            focusedIndex = focusedGameIndex,
                             getIconAsset = ::getCachedIcon,
-                            onLaunch = { viewModel.launchApp(it.packageName) }
+                            onLaunch = { viewModel.launchApp(it.packageName) },
+                            onLongPress = { contextMenuPackage = it.packageName },
+                            onFocusedIndexChanged = { focusedGameIndex = it }
                         )
                     }
                     LayoutStyle.BENTO_DASHBOARD -> {
                         BentoDashboardLayout(
                             games = filteredGames,
+                            isLandscape = isLandscape,
                             getIconAsset = ::getCachedIcon,
-                            onLaunch = { viewModel.launchApp(it.packageName) }
+                            onLaunch = { viewModel.launchApp(it.packageName) },
+                            onLongPress = { contextMenuPackage = it.packageName }
                         )
                     }
                     LayoutStyle.PHYSICAL_SHELF -> {
@@ -335,8 +557,10 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
                             games = filteredGames,
                             favoritesOnly = state.favoritesOnly,
                             isDark = isDark,
+                            isLandscape = isLandscape,
                             getIconAsset = ::getCachedIcon,
                             onLaunch = { viewModel.launchApp(it.packageName) },
+                            onLongPress = { contextMenuPackage = it.packageName },
                             onSelectAll = { viewModel.setFavoritesOnly(false) },
                             onSelectFavorites = { viewModel.setFavoritesOnly(true) },
                             onAddGame = { showAddGameDialog = true }
@@ -377,6 +601,65 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
         )
     }
 
+    if (showNewFolderDialog) {
+        CreateFolderDialog(
+            onCreate = { name ->
+                viewModel.createCustomFolder(name)
+                showNewFolderDialog = false
+            },
+            onDismiss = { showNewFolderDialog = false }
+        )
+    }
+
+    if (showSettingsDialog) {
+        val hasUsageStats = remember(showSettingsDialog) {
+            UsageStatsHelper.hasUsageStatsPermission(context)
+        }
+        QuickSettingsDialog(
+            hasUsageStatsPermission = hasUsageStats,
+            onSetAsHomeLauncher = { UsageStatsHelper.openHomeLauncherSettings(context) },
+            onOpenUsageStatsPermission = { UsageStatsHelper.openUsageStatsSettings(context) },
+            onOpenGameProfiles = {
+                showSettingsDialog = false
+                showProfilesDialog = true
+            },
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    val contextGame = contextMenuPackage?.let { pkg ->
+        state.allApps.firstOrNull { it.packageName == pkg }
+    }
+    if (contextGame != null) {
+        GameContextMenuDialog(
+            game = contextGame,
+            availableFolders = allFolders.filter { it != "Todos" },
+            iconAsset = getCachedIcon(contextGame),
+            onChangeCover = {
+                coverTargetPackage = contextGame.packageName
+                contextMenuPackage = null
+                coverPickerLauncher.launch("image/*")
+            },
+            onRestoreIcon = {
+                viewModel.clearCustomCover(contextGame.packageName)
+            },
+            onToggleFavorite = {
+                viewModel.toggleFavorite(contextGame.packageName)
+            },
+            onToggleFolder = { folder ->
+                viewModel.toggleGameFolder(contextGame.packageName, folder)
+            },
+            onSetProfile = { profile ->
+                viewModel.setGameProfile(contextGame.packageName, profile)
+            },
+            onRemoveFromLibrary = {
+                viewModel.setPackageInLibrary(contextGame.packageName, false)
+                contextMenuPackage = null
+            },
+            onDismiss = { contextMenuPackage = null }
+        )
+    }
+
     if (showUpdateDialog) {
         UpdateDialog(
             isChecking = state.isCheckingUpdate,
@@ -387,6 +670,316 @@ fun ArcadeHubApp(viewModel: ArcadeHubViewModel) {
             onDismiss = { showUpdateDialog = false }
         )
     }
+}
+
+@Composable
+private fun CreateFolderDialog(
+    onCreate: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var folderName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nueva carpeta", fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = folderName,
+                onValueChange = { folderName = it },
+                singleLine = true,
+                placeholder = { Text("Ej: Retro, Cooperativo, Carreras...") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(folderName) },
+                enabled = folderName.trim().isNotEmpty()
+            ) {
+                Text("Crear")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@Composable
+private fun QuickSettingsDialog(
+    hasUsageStatsPermission: Boolean,
+    onSetAsHomeLauncher: () -> Unit,
+    onOpenUsageStatsPermission: () -> Unit,
+    onOpenGameProfiles: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ajustes de consola", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onSetAsHomeLauncher)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.Home, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Establecer como Launcher principal", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                "Usa Arcade Hub como pantalla de inicio.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenUsageStatsPermission)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = if (hasUsageStatsPermission) Color(0xFF10B981) else Color(0xFFF59E0B)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (hasUsageStatsPermission) {
+                                    "Tiempo de uso real activo"
+                                } else {
+                                    "Activar tiempo de uso real"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "Combina horas del sistema con tus inicios.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenGameProfiles,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Perfiles por juego")
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Listo") }
+        }
+    )
+}
+
+@Composable
+private fun GameContextMenuDialog(
+    game: InstalledAppItem,
+    availableFolders: List<String>,
+    iconAsset: CachedIconAsset?,
+    onChangeCover: () -> Unit,
+    onRestoreIcon: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleFolder: (String) -> Unit,
+    onSetProfile: (PerformanceProfile) -> Unit,
+    onRemoveFromLibrary: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AppIconImage(
+                    label = game.label,
+                    iconAsset = iconAsset,
+                    fallbackFontSize = 14.sp,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = game.label,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = game.formattedPlayStats(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onChangeCover,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cambiar carátula", fontSize = 11.sp, maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = onToggleFavorite,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (game.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Favorito",
+                                tint = if (game.isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (!game.customCoverPath.isNullOrBlank()) {
+                    item {
+                        TextButton(
+                            onClick = onRestoreIcon,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Restaurar ícono original", fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                item {
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Perfil de rendimiento", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PerformanceProfile.entries.forEach { profile ->
+                            val selected = game.performanceProfile == profile
+                            val color = when (profile) {
+                                PerformanceProfile.BATTERY_SAVER -> Color(0xFF10B981)
+                                PerformanceProfile.BALANCED -> Color(0xFF3B82F6)
+                                PerformanceProfile.TURBO -> Color(0xFFF97316)
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onSetProfile(profile) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) color.copy(alpha = 0.22f) else Color.Transparent,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) color else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                )
+                            ) {
+                                Text(
+                                    text = profile.shortLabel,
+                                    textAlign = TextAlign.Center,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Carpetas / Géneros", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+
+                items(availableFolders, key = { it }) { folder ->
+                    val checked = folder in game.folders
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onToggleFolder(folder) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { onToggleFolder(folder) }
+                        )
+                        Text(text = folder, fontSize = 13.sp)
+                    }
+                }
+
+                item {
+                    HorizontalDivider()
+                    TextButton(
+                        onClick = onRemoveFromLibrary,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Quitar de Arcade Hub",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Listo") }
+        }
+    )
 }
 
 @Composable
@@ -582,7 +1175,7 @@ private fun EmptyLibraryState(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "Tu biblioteca está vacía",
+                text = "Sin juegos en esta vista",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 fontFamily = if (isCyber) FontFamily.Monospace else FontFamily.Default,
@@ -590,7 +1183,7 @@ private fun EmptyLibraryState(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Tocá \"+ Agregar juego\" para elegir manualmente tus apps y juegos instalados.",
+                text = "Tocá \"+ Agregar juego\" o cambiá de carpeta para ver tus títulos.",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (isCyber) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

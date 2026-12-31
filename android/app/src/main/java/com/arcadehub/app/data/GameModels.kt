@@ -1,6 +1,7 @@
 package com.arcadehub.app.data
 
 import android.graphics.drawable.Drawable
+import java.util.Locale
 
 enum class GameCategory(val label: String) {
     ACCION("Acción"),
@@ -10,13 +11,16 @@ enum class GameCategory(val label: String) {
     ESTRATEGIA("Estrategia"),
     RPG("RPG"),
     INDIE("Indie"),
-    OTRO("Otro");
+    EMULADORES("Emuladores"),
+    OTRO("Otros");
 
     companion object {
         fun fromStored(value: String?): GameCategory =
             entries.firstOrNull { it.name == value } ?: OTRO
     }
 }
+
+val DEFAULT_CONSOLE_FOLDERS = listOf("Todos", "Emuladores", "Acción", "Indie", "Otros")
 
 enum class PerformanceProfile(val label: String, val shortLabel: String) {
     BATTERY_SAVER("Ahorro", "Ahorro"),
@@ -65,23 +69,37 @@ data class InstalledAppItem(
     val versionName: String,
     val isDetectedGame: Boolean,
     val icon: Drawable?,
+    val customCoverPath: String? = null,
     val isFavorite: Boolean = false,
     val isInLibrary: Boolean = false,
     val category: GameCategory = GameCategory.OTRO,
+    val folders: Set<String> = emptySet(),
     val performanceProfile: PerformanceProfile = PerformanceProfile.BALANCED,
     val launchCount: Int = 0,
     val totalMinutesPlayed: Int = 0,
     val lastLaunchedMillis: Long? = null
-)
+) {
+    fun formattedPlayStats(): String {
+        val hours = totalMinutesPlayed / 60f
+        val hoursLabel = String.format(Locale.US, "%.1f hs", hours)
+        val launchWord = if (launchCount == 1) "inicio" else "inicios"
+        return "$hoursLabel • $launchCount $launchWord"
+    }
+}
 
 data class ArcadePreferences(
     val favoritePackages: Set<String> = emptySet(),
     val addedPackages: Set<String> = emptySet(),
     val removedPackages: Set<String> = emptySet(),
+    val customFolders: Set<String> = emptySet(),
+    val gameFolders: Map<String, Set<String>> = emptyMap(),
+    val customCoverPaths: Map<String, String> = emptyMap(),
     val customCategories: Map<String, GameCategory> = emptyMap(),
     val gameProfiles: Map<String, PerformanceProfile> = emptyMap(),
     val defaultProfile: PerformanceProfile = PerformanceProfile.BALANCED,
     val gameTurboEnabled: Boolean = false,
+    val soundEffectsEnabled: Boolean = true,
+    val landscapeLocked: Boolean = false,
     val launchCounts: Map<String, Int> = emptyMap(),
     val playMinutes: Map<String, Int> = emptyMap(),
     val lastLaunched: Map<String, Long> = emptyMap(),

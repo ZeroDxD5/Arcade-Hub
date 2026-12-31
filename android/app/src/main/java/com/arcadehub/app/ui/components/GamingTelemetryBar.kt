@@ -67,13 +67,18 @@ fun GamingTelemetryBar(
     val mono = if (isCyberStyle) FontFamily.Monospace else FontFamily.Default
 
     val tempColor = when {
-        snapshot.temperatureC >= 42f -> Color(0xFFEF4444)
-        snapshot.temperatureC >= 37f -> Color(0xFFF59E0B)
+        snapshot.temperatureC > 42f -> Color(0xFFEF4444)
+        snapshot.temperatureC > 39f -> Color(0xFFF59E0B)
         else -> Color(0xFF10B981)
+    }
+    val tempSuffix = when {
+        snapshot.temperatureC > 42f -> " ¡ALTA!"
+        snapshot.temperatureC > 39f -> " Cálido"
+        else -> ""
     }
 
     val ramText = String.format(Locale.US, "%.1f/%.1f GB", snapshot.usedRamGb, snapshot.totalRamGb)
-    val tempText = String.format(Locale.US, "%.1f°C", snapshot.temperatureC)
+    val tempText = String.format(Locale.US, "%.1f°C%s", snapshot.temperatureC, tempSuffix)
 
     Surface(
         modifier = modifier
@@ -81,7 +86,10 @@ fun GamingTelemetryBar(
             .padding(horizontal = 14.dp, vertical = 4.dp),
         shape = RoundedCornerShape(if (isCyberStyle) 4.dp else 16.dp),
         color = surfaceColor,
-        border = BorderStroke(1.dp, borderColor)
+        border = BorderStroke(
+            width = if (snapshot.temperatureC > 42f) 1.5.dp else 1.dp,
+            color = if (snapshot.temperatureC > 42f) Color(0xFFEF4444) else borderColor
+        )
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -102,6 +110,7 @@ fun GamingTelemetryBar(
                         icon = Icons.Default.DeviceThermostat,
                         text = tempText,
                         tint = tempColor,
+                        textColor = if (snapshot.temperatureC > 39f) tempColor else MaterialTheme.colorScheme.onSurface,
                         fontFamily = mono
                     )
                     TelemetryChip(
@@ -229,7 +238,8 @@ private fun TelemetryChip(
     icon: ImageVector,
     text: String,
     tint: Color,
-    fontFamily: FontFamily
+    fontFamily: FontFamily,
+    textColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
@@ -244,7 +254,7 @@ private fun TelemetryChip(
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             fontFamily = fontFamily,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = textColor,
             maxLines = 1
         )
     }

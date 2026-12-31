@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.arcadeDataStore by preferencesDataStore(name = "arcade_hub_prefs")
@@ -18,10 +19,15 @@ class PreferencesRepository(private val context: Context) {
         val FAVORITES = stringSetPreferencesKey("favorite_packages")
         val ADDED_PACKAGES = stringSetPreferencesKey("added_packages")
         val REMOVED_PACKAGES = stringSetPreferencesKey("removed_packages")
+        val CUSTOM_FOLDERS = stringSetPreferencesKey("custom_folders")
+        val GAME_FOLDERS_JSON = stringPreferencesKey("game_folders_json")
+        val CUSTOM_COVERS_JSON = stringPreferencesKey("custom_covers_json")
         val CATEGORIES_JSON = stringPreferencesKey("categories_json")
         val GAME_PROFILES_JSON = stringPreferencesKey("game_profiles_json")
         val DEFAULT_PROFILE = stringPreferencesKey("default_profile")
         val GAME_TURBO_ENABLED = booleanPreferencesKey("game_turbo_enabled")
+        val SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
+        val LANDSCAPE_LOCKED = booleanPreferencesKey("landscape_locked")
         val LAUNCH_COUNTS_JSON = stringPreferencesKey("launch_counts_json")
         val PLAY_MINUTES_JSON = stringPreferencesKey("play_minutes_json")
         val LAST_LAUNCHED_JSON = stringPreferencesKey("last_launched_json")
@@ -34,12 +40,17 @@ class PreferencesRepository(private val context: Context) {
             favoritePackages = prefs[Keys.FAVORITES] ?: emptySet(),
             addedPackages = prefs[Keys.ADDED_PACKAGES] ?: emptySet(),
             removedPackages = prefs[Keys.REMOVED_PACKAGES] ?: emptySet(),
+            customFolders = prefs[Keys.CUSTOM_FOLDERS] ?: emptySet(),
+            gameFolders = decodeStringSetMap(prefs[Keys.GAME_FOLDERS_JSON]),
+            customCoverPaths = decodeStringMap(prefs[Keys.CUSTOM_COVERS_JSON]),
             customCategories = decodeStringMap(prefs[Keys.CATEGORIES_JSON])
                 .mapValues { GameCategory.fromStored(it.value) },
             gameProfiles = decodeStringMap(prefs[Keys.GAME_PROFILES_JSON])
                 .mapValues { PerformanceProfile.fromStored(it.value) },
             defaultProfile = PerformanceProfile.fromStored(prefs[Keys.DEFAULT_PROFILE]),
             gameTurboEnabled = prefs[Keys.GAME_TURBO_ENABLED] ?: false,
+            soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS_ENABLED] ?: true,
+            landscapeLocked = prefs[Keys.LANDSCAPE_LOCKED] ?: false,
             launchCounts = decodeIntMap(prefs[Keys.LAUNCH_COUNTS_JSON]),
             playMinutes = decodeIntMap(prefs[Keys.PLAY_MINUTES_JSON]),
             lastLaunched = decodeLongMap(prefs[Keys.LAST_LAUNCHED_JSON]),
@@ -74,6 +85,38 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun addCustomFolder(name: String) {
+        val cleaned = name.trim()
+        if (cleaned.isEmpty() || DEFAULT_CONSOLE_FOLDERS.any { it.equals(cleaned, ignoreCase = true) }) return
+        context.arcadeDataStore.edit { prefs ->
+            val current = (prefs[Keys.CUSTOM_FOLDERS] ?: emptySet()).toMutableSet()
+            current.add(cleaned)
+            prefs[Keys.CUSTOM_FOLDERS] = current
+        }
+    }
+
+    suspend fun toggleGameFolder(packageName: String, folder: String) {
+        context.arcadeDataStore.edit { prefs ->
+            val map = decodeStringSetMap(prefs[Keys.GAME_FOLDERS_JSON]).toMutableMap()
+            val set = (map[packageName] ?: emptySet()).toMutableSet()
+            if (!set.add(folder)) set.remove(folder)
+            map[packageName] = set
+            prefs[Keys.GAME_FOLDERS_JSON] = encodeStringSetMap(map)
+        }
+    }
+
+    suspend fun setCustomCoverPath(packageName: String, path: String?) {
+        context.arcadeDataStore.edit { prefs ->
+            val map = decodeStringMap(prefs[Keys.CUSTOM_COVERS_JSON]).toMutableMap()
+            if (path.isNullOrBlank()) {
+                map.remove(packageName)
+            } else {
+                map[packageName] = path
+            }
+            prefs[Keys.CUSTOM_COVERS_JSON] = encodeMap(map)
+        }
+    }
+
     suspend fun setCategory(packageName: String, category: GameCategory) {
         context.arcadeDataStore.edit { prefs ->
             val current = decodeStringMap(prefs[Keys.CATEGORIES_JSON]).toMutableMap()
@@ -102,6 +145,18 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setSoundEffectsEnabled(enabled: Boolean) {
+        context.arcadeDataStore.edit { prefs ->
+            prefs[Keys.SOUND_EFFECTS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setLandscapeLocked(locked: Boolean) {
+        context.arcadeDataStore.edit { prefs ->
+            prefs[Keys.LANDSCAPE_LOCKED] = locked
+        }
+    }
+
     suspend fun recordLaunch(packageName: String, estimatedMinutes: Int = 0) {
         val now = System.currentTimeMillis()
         context.arcadeDataStore.edit { prefs ->
@@ -121,6 +176,15 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun addPlayMinutes(packageName: String, extraMinutes: Int) {
+        if (extraMinutes <= 0) return
+        context.arcadeDataStore.edit { prefs ->
+            val mins = decodeIntMap(prefs[Keys.PLAY_MINUTES_JSON]).toMutableMap()
+            mins[packageName] = (mins[packageName] ?: 0) + extraMinutes
+            prefs[Keys.PLAY_MINUTES_JSON] = encodeMap(mins)
+        }
+    }
+
     suspend fun setLayoutStyle(style: LayoutStyle) {
         context.arcadeDataStore.edit { prefs ->
             prefs[Keys.LAYOUT_STYLE] = style.name
@@ -137,6 +201,35 @@ class PreferencesRepository(private val context: Context) {
         val json = JSONObject()
         map.forEach { (k, v) -> json.put(k, v) }
         return json.toString()
+    }
+
+    private fun encodeStringSetMap(map: Map<String, Set<String>>): String {
+        val json = JSONObject()
+        map.forEach { (k, values) ->
+            val arr = JSONArray()
+            values.forEach { arr.put(it) }
+            json.put(k, arr)
+        }
+        return json.toString()
+    }
+
+    private fun decodeStringSetMap(raw: String?): Map<String, Set<String>> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val json = JSONObject(raw)
+            buildMap {
+                json.keys().forEach { key ->
+                    val arr = json.optJSONArray(key) ?: return@forEach
+                    val set = buildSet {
+                        for (i in 0 until arr.length()) {
+                            val value = arr.optString(i).trim()
+                            if (value.isNotEmpty()) add(value)
+                        }
+                    }
+                    put(key, set)
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     private fun decodeStringMap(raw: String?): Map<String, String> {

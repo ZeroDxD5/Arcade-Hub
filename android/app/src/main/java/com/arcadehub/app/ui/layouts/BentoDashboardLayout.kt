@@ -1,8 +1,9 @@
 package com.arcadehub.app.ui.layouts
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,18 +45,21 @@ import com.arcadehub.app.data.InstalledAppItem
 
 /**
  * DISEÑO 3: PANEL BENTO / DASHBOARD ASIMÉTRICO (Estilo Xbox / Steam Big Picture)
- * - Tarjeta gigante arriba a la izquierda para "Último juego jugado".
- * - Dos tarjetas medianas a la derecha para los 2 "Más jugados".
- * - Debajo fila horizontal deslizable con el resto de la colección.
+ * - Tarjeta gigante para "Último juego jugado", dos tarjetas "Más jugados" y fila inferior deslizable.
+ * - Soporta long-press contextual, estadísticas de horas/inicios y adaptación landscape.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BentoDashboardLayout(
     games: List<InstalledAppItem>,
+    isLandscape: Boolean = false,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
-    onLaunch: (InstalledAppItem) -> Unit
+    onLaunch: (InstalledAppItem) -> Unit,
+    onLongPress: (InstalledAppItem) -> Unit = {}
 ) {
     if (games.isEmpty()) return
 
+    val haptics = LocalHapticFeedback.current
     val lastPlayed = games.maxByOrNull { it.lastLaunchedMillis ?: 0L } ?: games.first()
     val mostPlayed = games
         .filter { it.packageName != lastPlayed.packageName }
@@ -70,23 +76,27 @@ fun BentoDashboardLayout(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Fila Bento asimétrica superior
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(280.dp),
+                .height(if (isLandscape) 216.dp else 280.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Tarjeta gigante izquierda: Último juego jugado
             val lastAsset = getIconAsset(lastPlayed)
             val lastAccent = lastAsset?.accent ?: MaterialTheme.colorScheme.primary
             Surface(
                 modifier = Modifier
-                    .weight(1.32f)
+                    .weight(if (isLandscape) 1.5f else 1.32f)
                     .fillMaxHeight()
-                    .clickable { onLaunch(lastPlayed) },
+                    .combinedClickable(
+                        onClick = { onLaunch(lastPlayed) },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPress(lastPlayed)
+                        }
+                    ),
                 shape = RoundedCornerShape(24.dp),
                 border = BorderStroke(1.5.dp, lastAccent.copy(alpha = 0.55f)),
                 shadowElevation = 6.dp
@@ -121,7 +131,7 @@ fun BentoDashboardLayout(
                         iconAsset = lastAsset,
                         fallbackFontSize = 36.sp,
                         modifier = Modifier
-                            .size(92.dp)
+                            .size(if (isLandscape) 78.dp else 92.dp)
                             .align(Alignment.Center)
                             .clip(RoundedCornerShape(22.dp))
                     )
@@ -149,7 +159,7 @@ fun BentoDashboardLayout(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Continuar · ${lastPlayed.launchCount}x",
+                                text = lastPlayed.formattedPlayStats(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -158,7 +168,6 @@ fun BentoDashboardLayout(
                 }
             }
 
-            // Columna derecha: 2 tarjetas medianas para "Más jugados"
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -172,7 +181,13 @@ fun BentoDashboardLayout(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .clickable { onLaunch(item) },
+                            .combinedClickable(
+                                onClick = { onLaunch(item) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPress(item)
+                                }
+                            ),
                         shape = RoundedCornerShape(20.dp),
                         border = BorderStroke(1.2.dp, accent.copy(alpha = 0.45f)),
                         shadowElevation = 4.dp
@@ -202,14 +217,14 @@ fun BentoDashboardLayout(
                             )
                             Column(
                                 modifier = Modifier.align(Alignment.BottomStart),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 AppIconImage(
                                     label = item.label,
                                     iconAsset = asset,
                                     fallbackFontSize = 18.sp,
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(if (isLandscape) 36.dp else 44.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                 )
                                 Text(
@@ -220,8 +235,10 @@ fun BentoDashboardLayout(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${item.launchCount} sesiones",
+                                    text = item.formattedPlayStats(),
                                     style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -231,7 +248,6 @@ fun BentoDashboardLayout(
             }
         }
 
-        // Sección inferior: fila horizontal deslizable con el resto de la colección
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -260,9 +276,15 @@ fun BentoDashboardLayout(
                     val accent = asset?.accent ?: MaterialTheme.colorScheme.primary
                     Surface(
                         modifier = Modifier
-                            .width(196.dp)
-                            .height(142.dp)
-                            .clickable { onLaunch(item) },
+                            .width(204.dp)
+                            .height(144.dp)
+                            .combinedClickable(
+                                onClick = { onLaunch(item) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPress(item)
+                                }
+                            ),
                         shape = RoundedCornerShape(18.dp),
                         border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
                         shadowElevation = 3.dp
@@ -292,7 +314,7 @@ fun BentoDashboardLayout(
                             }
                             Column(
                                 modifier = Modifier.align(Alignment.BottomStart),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 AppIconImage(
                                     label = item.label,
@@ -310,8 +332,10 @@ fun BentoDashboardLayout(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${item.category.label} · ${item.launchCount}x",
+                                    text = item.formattedPlayStats(),
                                     style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }

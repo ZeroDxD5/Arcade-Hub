@@ -1,12 +1,12 @@
 package com.arcadehub.app.ui.layouts
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,33 +18,50 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import java.io.File
 
 data class CachedIconAsset(
     val bitmap: ImageBitmap,
     val accent: Color
 )
 
-fun buildIconAsset(drawable: Drawable): CachedIconAsset {
+fun buildIconAsset(drawable: Drawable?, customCoverPath: String? = null): CachedIconAsset? {
+    if (!customCoverPath.isNullOrBlank()) {
+        val file = File(customCoverPath)
+        if (file.exists()) {
+            val coverBmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+            if (coverBmp != null) {
+                return buildIconAssetFromBitmap(coverBmp)
+            }
+        }
+    }
+
+    val safeDrawable = drawable ?: return null
     val size = 192
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
-    drawable.setBounds(0, 0, size, size)
-    drawable.draw(canvas)
+    safeDrawable.setBounds(0, 0, size, size)
+    safeDrawable.draw(canvas)
+    return buildIconAssetFromBitmap(bmp)
+}
 
+private fun buildIconAssetFromBitmap(bmp: Bitmap): CachedIconAsset {
     var rSum = 0L
     var gSum = 0L
     var bSum = 0L
     var count = 0L
-    val step = 12
-    for (x in step until size step step) {
-        for (y in step until size step step) {
+    val w = bmp.width.coerceAtLeast(1)
+    val h = bmp.height.coerceAtLeast(1)
+    val stepX = (w / 14).coerceAtLeast(1)
+    val stepY = (h / 14).coerceAtLeast(1)
+    for (x in stepX until w step stepX) {
+        for (y in stepY until h step stepY) {
             val pixel = bmp.getPixel(x, y)
             val a = (pixel ushr 24) and 0xFF
             if (a > 128) {
                 val r = (pixel shr 16) and 0xFF
                 val g = (pixel shr 8) and 0xFF
                 val b = pixel and 0xFF
-                // Ignorar píxeles casi negros/blancos para colores más vivos
                 val maxC = maxOf(r, maxOf(g, b))
                 val minC = minOf(r, minOf(g, b))
                 if (maxC - minC > 20 || (r + g + b) in 90..650) {

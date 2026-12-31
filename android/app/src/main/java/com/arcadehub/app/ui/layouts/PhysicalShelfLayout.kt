@@ -1,8 +1,10 @@
 package com.arcadehub.app.ui.layouts
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,21 +51,26 @@ import com.arcadehub.app.data.InstalledAppItem
 /**
  * DISEÑO 4: ESTANTERÍA DE CAJAS FÍSICAS (Estilo Colección Retro / Emuladores)
  * - Repisas visibles de madera oscura o metal donde apoyan cajas verticales (3:4).
- * - Cada caja tiene lomo lateral 3D simulado, brillo plástico e ícono centrado sobre fondo difuminado.
- * - Barra flotante inferior tipo dock para "Todos", "Favoritos" y "+ Agregar".
+ * - Se adapta automáticamente a 5 columnas en horizontal y 3 columnas en vertical.
+ * - Soporta carátulas personalizadas a caja completa y long-press contextual.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhysicalShelfLayout(
     games: List<InstalledAppItem>,
     favoritesOnly: Boolean,
     isDark: Boolean,
+    isLandscape: Boolean = false,
     getIconAsset: (InstalledAppItem) -> CachedIconAsset?,
     onLaunch: (InstalledAppItem) -> Unit,
+    onLongPress: (InstalledAppItem) -> Unit = {},
     onSelectAll: () -> Unit,
     onSelectFavorites: () -> Unit,
     onAddGame: () -> Unit
 ) {
-    val rows = remember(games) { games.chunked(3) }
+    val haptics = LocalHapticFeedback.current
+    val columns = if (isLandscape) 5 else 3
+    val rows = remember(games, columns) { games.chunked(columns) }
     val wallColor = if (isDark) Color(0xFF14110F) else Color(0xFFDCD8D2)
     val shelfTopColor = if (isDark) Color(0xFF473326) else Color(0xFF9EA5B0)
     val shelfFrontColor = if (isDark) Color(0xFF2B1D15) else Color(0xFF6B7280)
@@ -78,7 +87,6 @@ fun PhysicalShelfLayout(
         ) {
             items(rows) { shelfItems ->
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Cajas 3:4 apoyadas directamente sobre la repisa
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -90,16 +98,20 @@ fun PhysicalShelfLayout(
                             PhysicalGameBox(
                                 item = item,
                                 iconAsset = getIconAsset(item),
+                                hasCustomCover = !item.customCoverPath.isNullOrBlank(),
                                 onClick = { onLaunch(item) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPress(item)
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        repeat(3 - shelfItems.size) {
+                        repeat(columns - shelfItems.size) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
 
-                    // Repisa 3D (superficie superior + borde frontal)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -127,7 +139,6 @@ fun PhysicalShelfLayout(
             }
         }
 
-        // Dock flotante inferior: Todos · Favoritos · + Agregar
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -181,24 +192,26 @@ fun PhysicalShelfLayout(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhysicalGameBox(
     item: InstalledAppItem,
     iconAsset: CachedIconAsset?,
+    hasCustomCover: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = iconAsset?.accent ?: Color(0xFF3B82F6)
 
     Box(
         modifier = modifier
-            .aspectRatio(0.75f) // Proporción vertical 3:4
+            .aspectRatio(0.75f)
             .shadow(10.dp, RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
             .clip(RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 6.dp, bottomEnd = 6.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
-            // Lomo lateral 3D simulado
             Box(
                 modifier = Modifier
                     .width(9.dp)
@@ -214,7 +227,6 @@ private fun PhysicalGameBox(
                     )
             )
 
-            // Carátula frontal vertical
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -229,26 +241,28 @@ private fun PhysicalGameBox(
                         )
                     )
             ) {
-                // Ícono centrado en alta calidad
                 AppIconImage(
                     label = item.label,
                     iconAsset = iconAsset,
                     fallbackFontSize = 18.sp,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(bottom = 14.dp)
-                        .size(52.dp)
-                        .shadow(8.dp, RoundedCornerShape(12.dp))
-                        .clip(RoundedCornerShape(12.dp))
+                    modifier = if (hasCustomCover) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .align(Alignment.Center)
+                            .padding(bottom = 14.dp)
+                            .size(52.dp)
+                            .shadow(8.dp, RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                    }
                 )
 
-                // Etiqueta inferior de la caja
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .background(Color.Black.copy(alpha = 0.62f))
-                        .padding(horizontal = 4.dp, vertical = 5.dp),
+                        .background(Color.Black.copy(alpha = 0.66f))
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -257,13 +271,19 @@ private fun PhysicalGameBox(
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = 1,
                         lineHeight = 11.sp,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = item.formattedPlayStats(),
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 7.sp,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // Sello de favorito discreto
                 if (item.isFavorite) {
                     Icon(
                         imageVector = Icons.Default.Favorite,
@@ -276,7 +296,6 @@ private fun PhysicalGameBox(
                     )
                 }
 
-                // Brillo plástico diagonal simulado
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val glossPath = Path().apply {
                         moveTo(0f, 0f)
